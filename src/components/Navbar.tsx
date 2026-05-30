@@ -42,7 +42,7 @@ export default function Navbar({
         <div className="flex items-center space-x-3">
           <div className="bg-[#E2E8F0] text-[#1A2B4A] p-1.5 rounded-lg font-bold tracking-tight text-lg flex items-center justify-center">
             <Shield className="w-5 h-5 text-[#1A2B4A] mr-1" />
-            <span className="text-sm font-mono tracking-widest uppercase">ASTRA ACV</span>
+            <span className="text-sm font-mono tracking-widest uppercase">otosure ACV</span>
           </div>
           <div className="hidden md:block">
             <h1 className="font-sans font-semibold text-sm leading-tight">Aplikasi Inspeksi</h1>

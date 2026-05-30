@@ -22,7 +22,7 @@ export default function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
   const handleProfileSelect = (user: typeof MOCK_USERS_STATIC[0]) => {
     setSelectedUser(user);
     setEmail(user.email);
-    setPassword('inspeksiAstra2026');
+    setPassword('inspeksiotosure2026');
     setErrorMsg('');
   };
 
@@ -65,10 +65,10 @@ export default function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
             A
           </div>
           <h2 className="text-center text-3xl font-sans font-extrabold tracking-tight text-gray-900">
-            Astra ACV Inspeksi
+            otosure ACV Inspeksi
           </h2>
           <p className="mt-2 text-center text-xs text-gray-500 font-mono">
-            Platform Digitalisasi Laporan Inspeksi Kendaraan Bekas Astra
+            Platform Digitalisasi Laporan Inspeksi Kendaraan Bekas otosure
           </p>
         </div>
       </div>
@@ -186,7 +186,7 @@ export default function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
 
           <div className="mt-5 text-center">
             <span className="text-[10px] font-mono text-gray-400 bg-slate-50 px-2 py-1 rounded">
-              Default password: <strong className="text-gray-600">inspeksiAstra2026</strong>
+              Default password: <strong className="text-gray-600">inspeksiotosure2026</strong>
             </span>
           </div>
 

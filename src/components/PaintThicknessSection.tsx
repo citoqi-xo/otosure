@@ -71,7 +71,7 @@ export default function PaintThicknessSection({
     const sumTotal = filledComponents.reduce((acc, curr) => acc + curr.rata2_nilai, 0);
     const globalAvg = filledComponents.length > 0 ? (sumTotal / filledComponents.length) : 110;
 
-    // Step 3: Now strictly evaluate every component with Astra rules against the newly generated global average
+    // Step 3: Now strictly evaluate every component with otosure rules against the newly generated global average
     const evaluatedComponents = updatedComponents.map((c) => {
       if (!c || c.rata2_nilai === 0) return c;
       const condition = evaluatePaintComponent(c.rata2_nilai, globalAvg);

@@ -156,7 +156,7 @@ export default function App() {
 
   // Initialize data from mock data & LocalStorage
   React.useEffect(() => {
-    const saved = localStorage.getItem('astra_inspections');
+    const saved = localStorage.getItem('otosure_inspections');
     if (saved) {
       try {
         setInspections(JSON.parse(saved));
@@ -164,7 +164,7 @@ export default function App() {
         setInspections(MOCK_INSPECTIONS);
       }
     } else {
-      localStorage.setItem('astra_inspections', JSON.stringify(MOCK_INSPECTIONS));
+      localStorage.setItem('otosure_inspections', JSON.stringify(MOCK_INSPECTIONS));
       setInspections(MOCK_INSPECTIONS);
     }
   }, []);
@@ -183,7 +183,7 @@ export default function App() {
   // Persist inspections helper
   const handleSaveInspectionsListList = (updated: Inspection[]) => {
     setInspections(updated);
-    localStorage.setItem('astra_inspections', JSON.stringify(updated));
+    localStorage.setItem('otosure_inspections', JSON.stringify(updated));
     if (isOffline) {
       setSyncPendingCount(prev => prev + 1);
     }
@@ -282,7 +282,7 @@ export default function App() {
 
   // Synchronize simulation offline -> online
   const handleTriggerSync = () => {
-    triggerToast('Menyelaraskan data sesi ke server Astra...');
+    triggerToast('Menyelaraskan data sesi ke server otosure...');
     setTimeout(() => {
       setSyncPendingCount(0);
       triggerToast('Sinkronisasi Berhasil! Semua draf terbaru disinkronkan.');
@@ -352,7 +352,7 @@ export default function App() {
       return i;
     });
     setInspections(updated);
-    localStorage.setItem('astra_inspections', JSON.stringify(updated));
+    localStorage.setItem('otosure_inspections', JSON.stringify(updated));
   };
 
   // Navigates steps with basic validations
@@ -1409,7 +1409,7 @@ export default function App() {
           </div>
           <h3 className="text-2xl font-black tracking-tight mb-2 text-center">Inspeksi Selesai Diajukan!</h3>
           <p className="text-xs text-slate-350 max-w-sm text-center font-sans leading-normal mb-8">
-            Laporan sesi teknis berhasil diunggah ke database awan Astra ACV. Antrean validasi Anda terdaftar untuk direview oleh Supervisor.
+            Laporan sesi teknis berhasil diunggah ke database awan otosure ACV. Antrean validasi Anda terdaftar untuk direview oleh Supervisor.
           </p>
           <div className="flex flex-col space-y-3.5 w-full max-w-[280px]">
             <button
@@ -1431,7 +1431,7 @@ export default function App() {
         <div className="fixed inset-0 z-50 bg-slate-950 flex flex-col justify-between items-center p-6 text-white text-sans">
           <div className="w-full flex justify-between items-center bg-slate-900/60 p-4 rounded-xl border border-slate-800">
             <div>
-              <p className="text-[10px] font-mono tracking-wider font-bold text-slate-400">Kamera Sesi Astra ACV</p>
+              <p className="text-[10px] font-mono tracking-wider font-bold text-slate-400">Kamera Sesi otosure ACV</p>
               <p className="text-xs font-semibold">{activeCameraLabel}</p>
             </div>
             <button
@@ -1456,7 +1456,7 @@ export default function App() {
                 <ShieldAlert className="w-8 h-8 text-indigo-400 mx-auto" />
                 <h5 className="text-xs font-bold font-sans">Simulasi Pengambilan Gambar Aktif</h5>
                 <p className="text-[10px] text-gray-500 max-w-[240px]">
-                  Webcam dinonaktifkan / tidak terdeteksi dalam iframe AI Studio. Klik 'Capture' untuk menghasilkan foto simulasi Astra ACV yang estetis secara instan.
+                  Webcam dinonaktifkan / tidak terdeteksi dalam iframe AI Studio. Klik 'Capture' untuk menghasilkan foto simulasi otosure ACV yang estetis secara instan.
                 </p>
               </div>
             )}
@@ -1485,7 +1485,7 @@ export default function App() {
       {/* Indonesian simple visual footer */}
       <footer className="bg-white border-t border-gray-150 py-5 mt-12 print:hidden">
         <div className="max-w-7xl mx-auto px-4 flex flex-col md:flex-row justify-between items-center text-[10px] text-gray-400 font-mono space-y-2 md:space-y-0">
-          <p>© 2026 Astra ACV Inspeksi. Hak Cipta Dilindungi Undang-Undang.</p>
+          <p>© 2026 otosure ACV Inspeksi. Hak Cipta Dilindungi Undang-Undang.</p>
           <div className="flex space-x-4">
             <span>Server Container Cloud Run</span>
             <span>Local DB Storage</span>

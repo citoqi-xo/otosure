@@ -111,7 +111,7 @@ export default function SupervisorDashboard({
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `Laporan_Astra_ACV_Export_${new Date().toISOString().slice(0,10)}.csv`);
+    link.setAttribute("download", `Laporan_otosure_ACV_Export_${new Date().toISOString().slice(0,10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -180,7 +180,7 @@ export default function SupervisorDashboard({
           </div>
           <p className="text-3xl font-extrabold text-gray-800 tracking-tight">{analytics.approved}</p>
           <div className="mt-3 font-sans text-xs text-gray-400">
-            Telah ditransfer ke sistem database pusat Astra
+            Telah ditransfer ke sistem database pusat otosure
           </div>
         </div>
       </div>

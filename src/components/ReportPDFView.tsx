@@ -193,12 +193,12 @@ export default function ReportPDFView({
       {/* Styled Printable report canvas */}
       <div className="bg-white rounded-3xl border border-gray-250 p-8 shadow-sm print:border-none print:shadow-none print:p-0">
         
-        {/* Astra ACV Letterhead */}
+        {/* otosure ACV Letterhead */}
         <div className="flex justify-between items-start pb-6 border-b border-gray-200 mb-8">
           <div>
             <div className="flex items-center space-x-2 text-[#1A2B4A] font-black text-xl mb-1.5">
               <Shield className="w-6 h-6 text-[#1A2B4A]" />
-              <span className="font-mono tracking-widest uppercase text-base">ASTRA AUTO CERTIFIED</span>
+              <span className="font-mono tracking-widest uppercase text-base">otosure AUTO CERTIFIED</span>
             </div>
             <p className="text-xs text-gray-500 font-sans tracking-wide">
               Laporan Hasil Pemeriksaan Teknis Kendaraan Bersertifikat
@@ -399,7 +399,7 @@ export default function ReportPDFView({
             </p>
           </div>
           <div className="text-left md:text-right flex flex-col md:items-end justify-center">
-            <p>TEREGISTRASI CABANG ASTRA</p>
+            <p>TEREGISTRASI CABANG otosure</p>
             <p className="text-[#1A2B4A] font-bold font-sans mt-0.5 uppercase tracking-wide">
               {inspection.lokasi_inspeksi}
             </p>
