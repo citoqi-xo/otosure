@@ -1,0 +1,6 @@
+{
+  "name": "Inspeksi Kendaraan",
+  "description": "Aplikasi inspeksi kondisi fisik dan mekanikal kendaraan bekas berbasis web mobile-first dengan multi-user, stepper multi-tahap, kalkulator ketebalan cat, dan dashboard supervisor.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
