@@ -59,7 +59,8 @@ export function evaluatePaintComponent(
  * Auto-calculate Grade for Exterior
  */
 export function calculateExteriorGrade(items: ExteriorItem[]): Grade {
-  const issues = items.filter(i => i.kondisi !== 'Normal');
+  const assessed = items.filter(i => !i.tidak_dinilai);
+  const issues = assessed.filter(i => i.kondisi !== 'Normal');
   const count = issues.length;
   if (count === 0) return 'A';
 
@@ -67,7 +68,7 @@ export function calculateExteriorGrade(items: ExteriorItem[]): Grade {
 
   // If there's heavy damage or structural damage:
   if (maxLevel === 4) return 'D'; // >15 or level 4 is D
-  if (issues.some(i => i.komponen === 'Keseluruhan Eksterior' && (i.level_kerusakan || 0) >= 3)) {
+  if (assessed.some(i => i.komponen === 'Keseluruhan Eksterior' && (i.level_kerusakan || 0) >= 3)) {
     return 'E'; // Severe structural damage
   }
 
@@ -86,13 +87,14 @@ export function calculateExteriorGrade(items: ExteriorItem[]): Grade {
  * Auto-calculate Grade for Interior
  */
 export function calculateInteriorGrade(items: InteriorItem[]): Grade {
-  const issues = items.filter(i => i.kondisi !== 'Normal');
+  const assessed = items.filter(i => !i.tidak_dinilai);
+  const issues = assessed.filter(i => i.kondisi !== 'Normal');
   const count = issues.length;
   if (count === 0) return 'A';
 
   const maxLevel = Math.max(...issues.map(i => i.level_kerusakan || 0), 0);
 
-  if (issues.some(i => i.komponen === 'Keseluruhan Interior' && (i.level_kerusakan || 0) >= 3)) {
+  if (assessed.some(i => i.komponen === 'Keseluruhan Interior' && (i.level_kerusakan || 0) >= 3)) {
     return 'E'; // Severe internal structural issues
   }
 
@@ -115,7 +117,8 @@ export function calculateInteriorGrade(items: InteriorItem[]): Grade {
  * D: >8 item tidak normal, ATAU >1 item kritis
  */
 export function calculateMechanicalGrade(items: MechanicalItem[]): Grade {
-  const issues = items.filter(i => i.kondisi !== 'Normal');
+  const assessed = items.filter(i => !i.tidak_dinilai);
+  const issues = assessed.filter(i => i.kondisi !== 'Normal');
   const count = issues.length;
   if (count === 0) return 'A';
 
@@ -148,13 +151,14 @@ export function calculateMechanicalGrade(items: MechanicalItem[]): Grade {
  */
 export function calculateChassisGrade(items: ChassisItem[], bebasTabrak: boolean): Grade {
   if (!bebasTabrak) return 'E'; // Not bebas_tabrak triggers E
-  const issues = items.filter(i => i.kondisi !== 'Normal');
+  const assessed = items.filter(i => !i.tidak_dinilai);
+  const issues = assessed.filter(i => i.kondisi !== 'Normal');
   const count = issues.length;
   if (count === 0) return 'A';
 
   // Major/critical chassis structural points
   const majorChassisComponents = [
-    "Pilar Depan Kanan", "Pilar Depan Liri", "Pilar Tengah Kanan", "Pilar Tengah Kiri", 
+    "Pilar Depan Kanan", "Pilar Depan Liri", "Pilar Tengah Kanan", "Pilar Tengah Kiri",
     "Rangka Bawah dan Samping"
   ];
 

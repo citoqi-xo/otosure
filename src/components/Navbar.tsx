@@ -10,7 +10,6 @@ import { User } from '../types';
 interface NavbarProps {
   currentUser: User | null;
   isOffline: boolean;
-  setIsOffline: (val: boolean) => void;
   syncPendingCount: number;
   onSync: () => void;
   onLogout: () => void;
@@ -19,7 +18,6 @@ interface NavbarProps {
 export default function Navbar({
   currentUser,
   isOffline,
-  setIsOffline,
   syncPendingCount,
   onSync,
   onLogout
@@ -50,23 +48,21 @@ export default function Navbar({
           </div>
         </div>
 
-        {/* Offline & Auths bar */}
+        {/* Status & Auth */}
         <div className="flex items-center space-x-4">
-          {/* Offline simulator toggle */}
-          <button
-            id="offline-toggle-btn"
-            onClick={() => setIsOffline(!isOffline)}
-            className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-full text-xs font-semibold font-mono transition-all border ${
+          {/* Indikator online/offline nyata (read-only) */}
+          <div
+            className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-full text-xs font-semibold font-mono border select-none ${
               isOffline
                 ? 'bg-red-950/80 text-red-300 border-red-700/60'
                 : 'bg-emerald-950/80 text-emerald-300 border-emerald-700/60'
             }`}
-            title="Klik untuk simulasi mode offline"
+            title={isOffline ? 'Tidak ada koneksi internet' : 'Terhubung ke internet'}
           >
             {isOffline ? (
               <>
                 <WifiOff className="w-3.5 h-3.5 text-red-400 animate-pulse" />
-                <span>OFFLINE (SIM)</span>
+                <span>OFFLINE</span>
               </>
             ) : (
               <>
@@ -74,9 +70,9 @@ export default function Navbar({
                 <span>ONLINE</span>
               </>
             )}
-          </button>
+          </div>
 
-          {/* Sync status */}
+          {/* Tombol sync saat ada antrian */}
           {syncPendingCount > 0 && (
             <button
               onClick={handleSyncClick}
@@ -92,7 +88,7 @@ export default function Navbar({
             </button>
           )}
 
-          {/* Profile details */}
+          {/* Profil & logout */}
           {currentUser && (
             <div className="flex items-center space-x-3 bg-slate-800/40 pl-3 pr-2 py-1 rounded-full border border-slate-700/50">
               <div className="text-right hidden sm:block">
@@ -104,7 +100,6 @@ export default function Navbar({
               <div className="w-8 h-8 rounded-full bg-slate-700 flex items-center justify-center text-[#E2E8F0] font-bold text-sm">
                 <UserIcon className="w-4 h-4" />
               </div>
-              
               <button
                 onClick={onLogout}
                 className="p-1 px-2 text-slate-300 hover:text-white rounded-lg hover:bg-slate-800 text-xs flex items-center space-x-1 border border-transparent hover:border-slate-700"

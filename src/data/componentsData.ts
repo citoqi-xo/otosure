@@ -44,24 +44,97 @@ export const INTERIOR_COMPONENTS_STATIC = [
 ];
 
 export const MECHANICAL_COMPONENTS_STATIC = [
-  "Accu", "Belt Alternator", "Belt Kompresor", "Belt Powersteering", "Buku Manual & Buku Service", 
-  "Busi", "Central Lock System", "Disc Brake", "Elektrikal Jok", "Engine Core", "EPS (Electronic Power Steering)", 
-  "Extra Fan", "Filter Udara", "Fungsi Meteran & Lampu Peringatan", "Getaran & Suara Mesin", "Kabel Busi", 
-  "Kampas Rem", "Kompresor AC", "Kondensor AC", "Kotak Filter Udara", "Kunci Cadangan", "Oli Mesin", 
-  "Paking dan Saluran Buang", "Pompa & Selang Air Wiper (Washer)", "Pompa Air Radiator", 
-  "Pompa Power Steering", "Power Steering Rack", "Power Window", "Radiator dan Selang Pendingin", 
-  "Riwayat Service", "Selang AC", "Selang Pipa Rem", "Selang Udara", "Service AC", "Shift Lock", 
-  "Shift Shock", "Sistem Alarm", "Sliding Door Motor", "Spion Retractable", "Stik Oli", 
-  "Stik Oli Transmisi (x2)", "Sunroof", "Suspensi Belakang Kanan", "Suspensi Belakang Kiri", 
-  "Suspensi Depan Kanan", "Suspensi Depan Kiri", "Turbo Charger", "Warna & Endapan Oli"
+  "Accu", "Belt Alternator", "Belt Kompresor", "Belt Powersteering",
+  "Busi", "Disc Brake", "Engine Core", "EPS (Electronic Power Steering)",
+  "Extra Fan", "Filter Udara", "Fungsi Meteran & Lampu Peringatan", "Getaran & Suara Mesin", "Kabel Busi",
+  "Kampas Rem", "Kompresor AC", "Kondensor AC", "Kotak Filter Udara", "Oli Mesin",
+  "Paking dan Saluran Buang", "Pompa & Selang Air Wiper (Washer)", "Pompa Air Radiator",
+  "Pompa Power Steering", "Power Steering Rack", "Radiator dan Selang Pendingin",
+  "Selang AC", "Selang Pipa Rem", "Selang Udara", "Service AC",
+  "Shift Shock", "Sistem Alarm", "Sliding Door Motor", "Stik Oli",
+  "Stik Oli Transmisi (x2)", "Suspensi Belakang Kanan", "Suspensi Belakang Kiri",
+  "Turbo Charger", "Warna & Endapan Oli"
+];
+
+export const DOKUMEN_NON_LEGALITAS_STATIC = [
+  "Buku Manual & Buku Service",
+  "Kunci Cadangan",
+  "Riwayat Service"
+];
+
+export const INTERIOR_MEKANIKAL_STATIC = [
+  "Central Lock System",
+  "Elektrikal Jok",
+  "Power Window",
+  "Shift Lock",
+  "Spion Retractable",
+  "Sunroof"
 ];
 
 export const CHASSIS_COMPONENTS_STATIC = [
-  "Box Ban Cadangan", "Kanan Depan Bagian Dalam (Belakang)", "Kiri Depan Bagian Dalam (Belakang)", 
-  "Panel Kanan Depan Bagian Dalam (Depan)", "Panel Kiri Depan Bagian Dalam (Depan)", "Pilar Depan Kanan", 
-  "Pilar Depan Liri", "Pilar Tengah Kanan", "Pilar Tengah Kiri", "Rangka Bawah dan Samping", 
-  "Rangka Belakang", "Rangka Belakang & Bagasi", "Rangka Depan", "Rangka Depan Bawah dan Rangka Depan", 
-  "Rangka Tengah Bawah", "Rumah Ban Sebelah Kanan", "Rumah Ban Sebelah Kiri"
+  "Box Ban Cadangan", "Kanan Depan Bagian Dalam (Belakang)", "Kiri Depan Bagian Dalam (Belakang)",
+  "Panel Kanan Depan Bagian Dalam (Depan)", "Panel Kiri Depan Bagian Dalam (Depan)", "Pilar Depan Kanan",
+  "Pilar Depan Kiri", "Pilar Tengah Kanan", "Pilar Tengah Kiri", "Rangka Bawah dan Samping",
+  "Rangka Belakang", "Rangka Belakang & Bagasi", "Rangka Depan", "Rangka Depan Bawah dan Rangka Depan",
+  "Rangka Tengah Bawah", "Rumah Ban Sebelah Kanan", "Rumah Ban Sebelah Kiri",
+  "Suspensi Depan Kanan", "Suspensi Depan Kiri"
+];
+
+export const CHASSIS_FRONT_COMPONENTS = [
+  "Kanan Depan Bagian Dalam (Belakang)",
+  "Kiri Depan Bagian Dalam (Belakang)",
+  "Panel Kanan Depan Bagian Dalam (Depan)",
+  "Panel Kiri Depan Bagian Dalam (Depan)",
+  "Pilar Depan Kanan",
+  "Pilar Depan Kiri",
+  "Rangka Depan",
+  "Rangka Depan Bawah dan Rangka Depan",
+  "Suspensi Depan Kanan",
+  "Suspensi Depan Kiri"
+];
+
+export const CHASSIS_UNDERBODY_COMPONENTS = [
+  "Pilar Tengah Kanan",
+  "Pilar Tengah Kiri",
+  "Rangka Bawah dan Samping",
+  "Rangka Belakang",
+  "Rangka Belakang & Bagasi",
+  "Rangka Tengah Bawah",
+  "Rumah Ban Sebelah Kanan",
+  "Rumah Ban Sebelah Kiri",
+  "Box Ban Cadangan"
+];
+
+// Chassis components grouped by exterior zone (for zone-based walkthrough)
+export const CHASSIS_ZONE_FRONT_COMPONENTS = [
+  "Kanan Depan Bagian Dalam (Belakang)",
+  "Kiri Depan Bagian Dalam (Belakang)",
+  "Panel Kanan Depan Bagian Dalam (Depan)",
+  "Panel Kiri Depan Bagian Dalam (Depan)",
+  "Rangka Depan",
+  "Rangka Depan Bawah dan Rangka Depan",
+  "Suspensi Depan Kanan",
+  "Suspensi Depan Kiri"
+];
+
+export const CHASSIS_ZONE_LEFT_COMPONENTS = [
+  "Pilar Depan Kiri",
+  "Pilar Tengah Kiri",
+  "Rumah Ban Sebelah Kiri"
+];
+
+export const CHASSIS_ZONE_REAR_COMPONENTS = [
+  "Box Ban Cadangan",
+  "Rangka Bawah dan Samping",
+  "Rangka Belakang",
+  "Rangka Belakang & Bagasi",
+  "Rangka Tengah Bawah"
+];
+
+export const CHASSIS_ZONE_RIGHT_COMPONENTS = [
+  "Pilar Depan Kanan",
+  "Pilar Tengah Kanan",
+  "Rumah Ban Sebelah Kanan"
 ];
 
 export const TEST_DRIVE_COMPONENTS_STATIC = [
@@ -69,6 +142,24 @@ export const TEST_DRIVE_COMPONENTS_STATIC = [
   "Gardan", "Joint Shaft", "Kopling", "Lower Arm", "Master & Wheel Silinder", "Propeller Shaft", 
   "Setir Mobil", "Stabilizer Joint (Depan/Belakang)", "Suara Kaki-Kaki", "Suara Setir Mobil", 
   "Tie Rod (Kanan/Kiri)", "Transfer (4x4)"
+];
+
+export const KOLONG_INTERIOR_ROWS = [
+  { label: 'Dashboard', kanan: 'Dashboard Kanan', kiri: 'Dashboard Kiri' },
+  { label: 'Kursi Depan', kanan: 'Kursi Depan Kanan', kiri: 'Kursi Depan Kiri' },
+  { label: 'Kursi Tengah', kanan: 'Kursi Tengah Kanan', kiri: 'Kursi Tengah Kiri' },
+  { label: 'Kursi Belakang', kanan: 'Kursi Belakang Kanan', kiri: 'Kursi Belakang Kiri' },
+];
+
+export const KODE_KONDISI_KOLONG = [
+  { kode: 'Normal',      keterangan: 'Tidak ada masalah' },
+  { kode: 'Bocor/Basah', keterangan: 'Ada tanda kebocoran air' },
+  { kode: 'Lembab',      keterangan: 'Ada kelembaban / kondensasi' },
+  { kode: 'S',           keterangan: 'Karat Ringan' },
+  { kode: 'SC',          keterangan: 'Karat Ringan / Karat Berat' },
+  { kode: 'U',           keterangan: 'Penyok / Bengkok' },
+  { kode: 'X',           keterangan: 'Tidak Bergerak' },
+  { kode: 'Y',           keterangan: 'Retak / Gap / Cap Retak / Rusak' },
 ];
 
 // Condition Lookups

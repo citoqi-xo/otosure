@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { HelpCircle, Check, Info, Save, Layers } from 'lucide-react';
+import { Layers, MinusCircle } from 'lucide-react';
 import { PaintThicknessData, PaintComponent, PaintThicknessSubPart } from '../types';
 import { PAINT_COMPONENTS_STATIC } from '../data/componentsData';
 import { evaluatePaintComponent } from '../utils';
@@ -12,347 +12,337 @@ import { evaluatePaintComponent } from '../utils';
 interface PaintThicknessSectionProps {
   data: PaintThicknessData;
   onChange: (updated: PaintThicknessData) => void;
+  visibleIndices?: number[];
 }
 
-export default function PaintThicknessSection({
-  data,
-  onChange
-}: PaintThicknessSectionProps) {
-  const [activeComp, setActiveComp] = React.useState<number | null>(null);
-  const [inputVal, setInputVal] = React.useState<Record<string, string>>({});
-
-  // When clicking on a component, populate draft inputs
-  const handleSelectComponent = (index: number) => {
-    setActiveComp(index);
-    const compStatic = PAINT_COMPONENTS_STATIC[index];
-    const compData = data.components[index] || {
-      id: `paint_${index}`,
-      nama_komponen: compStatic.nama,
-      sub_parts: compStatic.subParts.map(s => ({ nama: s, nilai: 110 })),
-      rata2_nilai: 110,
-      kondisi: 'Normal'
-    };
-
-    const draftValues: Record<string, string> = {};
-    compData.sub_parts.forEach((sp) => {
-      draftValues[sp.nama] = sp.nilai.toString();
+function buildInputState(data: PaintThicknessData): Record<number, Record<string, string>> {
+  const state: Record<number, Record<string, string>> = {};
+  PAINT_COMPONENTS_STATIC.forEach((compStatic, idx) => {
+    const saved = data.components[idx];
+    const map: Record<string, string> = {};
+    compStatic.subParts.forEach(spName => {
+      const sp = saved?.sub_parts.find(s => s.nama === spName);
+      map[spName] = sp ? sp.nilai.toString() : '';
     });
-    setInputVal(draftValues);
-  };
+    state[idx] = map;
+  });
+  return state;
+}
 
-  // Save specific component's microns values and recalculate overall values
-  const handleSaveSubParts = () => {
-    if (activeComp === null) return;
-    const compStatic = PAINT_COMPONENTS_STATIC[activeComp];
-    
-    // Step 1: Create sub parts from inputs
-    const subParts: PaintThicknessSubPart[] = compStatic.subParts.map((spName) => {
-      const valStr = inputVal[spName] || '110';
-      const numVal = parseFloat(valStr) || 100;
-      return { nama: spName, nilai: Math.abs(numVal) };
-    });
+function buildTidakDinilaiState(data: PaintThicknessData): Record<number, boolean> {
+  const map: Record<number, boolean> = {};
+  data.components.forEach((c, idx) => {
+    if (c?.tidak_dinilai) map[idx] = true;
+  });
+  return map;
+}
 
-    // Component average
-    const compAvg = subParts.reduce((a, b) => a + b.nilai, 0) / subParts.length;
+function recalculate(
+  allVals: Record<number, Record<string, string>>,
+  tidakDinilai: Record<number, boolean>
+): PaintThicknessData {
+  const components: PaintComponent[] = PAINT_COMPONENTS_STATIC.map((compStatic, idx) => {
+    if (tidakDinilai[idx]) {
+      return {
+        id: `paint_${idx}`,
+        nama_komponen: compStatic.nama,
+        sub_parts: [],
+        rata2_nilai: 0,
+        kondisi: 'Normal' as const,
+        tidak_dinilai: true
+      };
+    }
 
-    // Build the updated component list
-    const updatedComponents = [...data.components];
-    
-    updatedComponents[activeComp] = {
-      id: `paint_${activeComp}`,
+    const vals = allVals[idx] || {};
+    const subParts: PaintThicknessSubPart[] = compStatic.subParts.map(spName => ({
+      nama: spName,
+      nilai: parseFloat(vals[spName] || '0') || 0
+    }));
+    const filled = subParts.filter(s => s.nilai > 0);
+    const avg = filled.length > 0
+      ? filled.reduce((a, b) => a + b.nilai, 0) / filled.length
+      : 0;
+    return {
+      id: `paint_${idx}`,
       nama_komponen: compStatic.nama,
       sub_parts: subParts,
-      rata2_nilai: Math.round(compAvg * 10) / 10,
-      kondisi: 'Normal' // Temporary, will evaluate strictly under overall calculations
+      rata2_nilai: Math.round(avg * 10) / 10,
+      kondisi: 'Normal' as const
     };
+  });
 
-    // Step 2: Now recalculate overall average of all set components
-    const filledComponents = updatedComponents.filter(c => c && c.rata2_nilai > 0);
-    const sumTotal = filledComponents.reduce((acc, curr) => acc + curr.rata2_nilai, 0);
-    const globalAvg = filledComponents.length > 0 ? (sumTotal / filledComponents.length) : 110;
+  // Global average: hanya komponen yang tidak_dinilai=false dan memiliki nilai
+  const activeFilled = components.filter(c => !c.tidak_dinilai && c.rata2_nilai > 0);
+  const globalAvg = activeFilled.length > 0
+    ? activeFilled.reduce((a, b) => a + b.rata2_nilai, 0) / activeFilled.length
+    : 0;
+  const globalAvgRounded = Math.round(globalAvg * 10) / 10;
 
-    // Step 3: Now strictly evaluate every component with otosure rules against the newly generated global average
-    const evaluatedComponents = updatedComponents.map((c) => {
-      if (!c || c.rata2_nilai === 0) return c;
-      const condition = evaluatePaintComponent(c.rata2_nilai, globalAvg);
-      return {
-        ...c,
-        kondisi: condition
-      };
-    });
+  const evaluated = components.map(c => ({
+    ...c,
+    kondisi: (c.tidak_dinilai || c.rata2_nilai === 0)
+      ? ('Normal' as const)
+      : evaluatePaintComponent(c.rata2_nilai, globalAvgRounded)
+  }));
 
-    // Save
-    onChange({
-      rata_rata_keseluruhan: Math.round(globalAvg * 10) / 10,
-      components: evaluatedComponents
-    });
+  return { rata_rata_keseluruhan: globalAvgRounded, components: evaluated };
+}
 
-    setActiveComp(null); // Close drawer
+export default function PaintThicknessSection({ data, onChange, visibleIndices }: PaintThicknessSectionProps) {
+  const visibleSet = visibleIndices ? new Set(visibleIndices) : null;
+  const [vals, setVals] = React.useState<Record<number, Record<string, string>>>(
+    () => buildInputState(data)
+  );
+  const [tidakDinilai, setTidakDinilai] = React.useState<Record<number, boolean>>(
+    () => buildTidakDinilaiState(data)
+  );
+  const [highlightIdx, setHighlightIdx] = React.useState<number | null>(null);
+
+  React.useEffect(() => {
+    setVals(buildInputState(data));
+    setTidakDinilai(buildTidakDinilaiState(data));
+  }, [data.components.length]);
+
+  const handleChange = (compIdx: number, spName: string, raw: string) => {
+    const nextVals = { ...vals, [compIdx]: { ...vals[compIdx], [spName]: raw } };
+    setVals(nextVals);
+    onChange(recalculate(nextVals, tidakDinilai));
   };
 
+  const handleToggleTidakDinilai = (compIdx: number) => {
+    const nextTd = { ...tidakDinilai, [compIdx]: !tidakDinilai[compIdx] };
+    setTidakDinilai(nextTd);
+    onChange(recalculate(vals, nextTd));
+  };
+
+  const handleAutoFill = (mode: 'normal' | 'abnormal') => {
+    const nextVals: Record<number, Record<string, string>> = {};
+    PAINT_COMPONENTS_STATIC.forEach((compStatic, idx) => {
+      if (tidakDinilai[idx]) { nextVals[idx] = vals[idx] || {}; return; }
+      const isRepainted = mode === 'abnormal' && idx === 4;
+      const base = isRepainted ? 280 : 100 + Math.random() * 25;
+      const map: Record<string, string> = {};
+      compStatic.subParts.forEach(spName => {
+        map[spName] = (Math.round((base + (Math.random() - 0.5) * 8) * 10) / 10).toString();
+      });
+      nextVals[idx] = map;
+    });
+    setVals(nextVals);
+    onChange(recalculate(nextVals, tidakDinilai));
+  };
+
+  const visibleComponents = visibleSet
+    ? PAINT_COMPONENTS_STATIC.filter((_, i) => visibleSet.has(i))
+    : PAINT_COMPONENTS_STATIC;
+  const assessedCount = visibleComponents.filter((_, vi) => {
+    const realIdx = visibleIndices ? visibleIndices[vi] : vi;
+    return !tidakDinilai[realIdx];
+  }).length;
+
   return (
-    <div className="space-y-6">
-      {/* Overview stats info */}
-      <div className="bg-slate-100/50 p-4 rounded-xl border border-gray-150 flex flex-col md:flex-row md:items-center md:justify-between">
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="bg-slate-100/50 p-4 rounded-xl border border-gray-150 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
         <div className="flex items-center space-x-3">
-          <div className="p-2 bg-[#1A2B4A]/10 text-[#1A2B4A] rounded-lg">
-            <Layers className="w-5 h-5" />
+          <div className="p-2 bg-[#1A2B4A]/10 rounded-lg">
+            <Layers className="w-5 h-5 text-[#1A2B4A]" />
           </div>
           <div>
-            <h4 className="text-sm font-semibold text-slate-800">Ringkasan Ketebalan Cat</h4>
-            <p className="text-[11px] text-gray-400 font-mono">Standar cat orisinal pabrik: 80 - 140 mikron</p>
+            <h4 className="text-sm font-semibold text-slate-800">Ketebalan Cat (Micron)</h4>
+            <p className="text-[11px] text-gray-400 font-mono">
+              Standar orisinal: 80–140 µm · {assessedCount} dari {visibleComponents.length} komponen dinilai
+            </p>
           </div>
         </div>
-        <div className="bg-white border text-center border-gray-200 px-5 py-2.5 rounded-lg mt-3 md:mt-0 shadow-sm">
-          <p className="text-[10px] uppercase font-mono font-bold text-gray-400">Rata-rata Keseluruhan</p>
-          <p className="text-xl font-extrabold text-[#1A2B4A] font-mono leading-none mt-1">
-            {data.rata_rata_keseluruhan || '0.0'} <span className="text-xs font-normal">µm</span>
-          </p>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={() => handleAutoFill('normal')}
+            className="bg-emerald-500 hover:bg-emerald-600 text-white text-[10px] font-bold py-1.5 px-3 rounded-lg">
+            Auto-Fill: Mulus
+          </button>
+          <button type="button" onClick={() => handleAutoFill('abnormal')}
+            className="bg-red-500 hover:bg-red-600 text-white text-[10px] font-bold py-1.5 px-3 rounded-lg">
+            Auto-Fill: Dempul
+          </button>
+          <div className="bg-white border border-gray-200 text-center px-4 py-2 rounded-lg shadow-sm ml-2">
+            <p className="text-[9px] uppercase font-mono font-bold text-gray-400">Rata-rata</p>
+            <p className="text-lg font-extrabold text-[#1A2B4A] font-mono leading-none mt-0.5">
+              {data.rata_rata_keseluruhan || '0'}<span className="text-xs font-normal"> µm</span>
+            </p>
+          </div>
         </div>
       </div>
 
-      {/* Main layout Map + Component inputs */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        
-        {/* Visual Car Top View Plotter Points (5 cols) */}
-        <div className="lg:col-span-5 bg-white p-4 rounded-xl border border-gray-150 shadow-sm flex flex-col items-center justify-center">
-          <p className="text-[10px] font-mono font-bold text-gray-400 uppercase mb-4 text-center">
-            Peta Sensor Titik Ketebalan Cat (Klik Item)
-          </p>
+      {/* Layout: diagram kiri + tabel kanan */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
 
-          {/* Interactive Car outlines with absolute overlay sensor points */}
-          <div className="relative w-full max-w-[240px] aspect-[1/2] border-2 border-slate-100 rounded-2xl bg-slate-50 flex items-center justify-center p-4">
-            
-            {/* Styled SVG car chassis representation */}
-            <svg viewBox="0 0 100 200" className="w-[180px] h-[360px] text-gray-150" fill="currentColor">
-              {/* Outer Body */}
-              <path d="M25,25 Q50,0 75,25 L80,50 L85,90 L85,150 L80,185 Q50,205 20,185 L15,150 L15,90 L20,50 Z" stroke="#CBD5E1" strokeWidth="2" fill="white" />
-              {/* Cabin Glass outline */}
+        {/* Diagram top-view */}
+        <div className="lg:col-span-4 bg-white p-4 rounded-xl border border-gray-150 shadow-sm flex flex-col items-center">
+          <p className="text-[10px] font-mono font-bold text-gray-400 uppercase mb-3 text-center">
+            Titik Pengukuran
+          </p>
+          <div className="relative w-full max-w-[200px] aspect-[1/2] border-2 border-slate-100 rounded-2xl bg-slate-50 flex items-center justify-center p-3">
+            <svg viewBox="0 0 100 200" className="w-[160px] h-[320px]" fill="white">
+              <path d="M25,25 Q50,0 75,25 L80,50 L85,90 L85,150 L80,185 Q50,205 20,185 L15,150 L15,90 L20,50 Z"
+                stroke="#CBD5E1" strokeWidth="2" />
               <rect x="25" y="65" width="50" height="75" rx="8" fill="#F1F5F9" stroke="#E2E8F0" />
-              {/* Front windshield */}
               <path d="M25,65 Q50,55 75,65" stroke="#CBD5E1" strokeWidth="2" fill="none" />
-              {/* Back windshield */}
               <path d="M25,140 Q50,150 75,140" stroke="#CBD5E1" strokeWidth="2" fill="none" />
-              {/* Bonnet Lines */}
               <path d="M25,25 L35,55 L65,55 L75,25" stroke="#CBD5E1" strokeWidth="1.5" fill="none" />
             </svg>
 
-            {/* Tap Sensor Dots overlaid with absolute coordinates */}
             {PAINT_COMPONENTS_STATIC.map((c, idx) => {
-              const compState = data.components[idx];
-              const isFilled = compState && compState.rata2_nilai > 0;
-              const isNormal = !isFilled || compState?.kondisi === 'Normal';
+              if (visibleSet && !visibleSet.has(idx)) return null;
+              const compData = data.components[idx];
+              const isTD = !!tidakDinilai[idx];
+              const isFilled = !isTD && compData && compData.rata2_nilai > 0;
+              const isNormal = !isFilled || compData?.kondisi === 'Normal';
+              const isHL = highlightIdx === idx;
 
-              // Assign unique overlay position based on standard car blueprint parts
-              let positionClass = '';
-              switch (idx) {
-                case 0: positionClass = 'top-[15%] left-[50%] -translate-x-[50%]'; break; // Kap Mesin
-                case 1: positionClass = 'bottom-[12%] left-[50%] -translate-x-[50%]'; break; // Bagasi
-                case 2: positionClass = 'top-[48%] left-[50%] -translate-x-[50%]'; break; // Atap
-                case 3: positionClass = 'top-[22%] left-[10%]'; break; // Fender Kiri Depan
-                case 4: positionClass = 'top-[42%] left-[10%]'; break; // Pintu Kiri Depan
-                case 5: positionClass = 'top-[58%] left-[10%]'; break; // Pintu Kiri Belakang
-                case 6: positionClass = 'bottom-[22%] left-[10%]'; break; // Fender Kiri Belakang
-                case 7: positionClass = 'top-[22%] right-[10%]'; break; // Fender Kanan Depan
-                case 8: positionClass = 'top-[42%] right-[10%]'; break; // Pintu Kanan Depan
-                case 9: positionClass = 'top-[58%] right-[10%]'; break; // Pintu Kanan Belakang
-                case 10: positionClass = 'bottom-[22%] right-[10%]'; break; // Fender Kanan Belakang
-              }
+              const positions: Record<number, string> = {
+                0: 'top-[15%] left-[50%] -translate-x-[50%]',
+                1: 'bottom-[12%] left-[50%] -translate-x-[50%]',
+                2: 'top-[48%] left-[50%] -translate-x-[50%]',
+                3: 'top-[22%] left-[8%]', 4: 'top-[42%] left-[8%]',
+                5: 'top-[58%] left-[8%]', 6: 'bottom-[22%] left-[8%]',
+                7: 'top-[22%] right-[8%]', 8: 'top-[42%] right-[8%]',
+                9: 'top-[58%] right-[8%]', 10: 'bottom-[22%] right-[8%]'
+              };
 
               return (
-                <button
-                  id={`sensor-point-${idx}`}
-                  key={idx}
-                  onClick={() => handleSelectComponent(idx)}
-                  className={`absolute w-7 h-7 rounded-full text-[10px] font-mono font-bold flex items-center justify-center shadow-md border-2 cursor-pointer hover:scale-110 active:scale-95 transition-all ${positionClass} ${
-                    activeComp === idx
-                      ? 'bg-indigo-600 text-white border-white ring-2 ring-indigo-300'
-                      : isFilled
-                        ? isNormal 
-                          ? 'bg-emerald-500 text-white border-white hover:bg-emerald-600'
-                          : 'bg-red-500 text-white border-white hover:bg-red-600 animate-pulse'
-                        : 'bg-white text-gray-500 border-gray-300 hover:bg-slate-50'
+                <button key={idx} type="button"
+                  onClick={() => {
+                    setHighlightIdx(idx);
+                    document.getElementById(`paint-row-${idx}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                  }}
+                  className={`absolute w-6 h-6 rounded-full text-[9px] font-mono font-bold flex items-center justify-center shadow border-2 cursor-pointer hover:scale-110 transition-all ${positions[idx]} ${
+                    isTD
+                      ? 'bg-slate-300 text-slate-500 border-slate-200'
+                      : isHL
+                        ? 'bg-indigo-600 text-white border-white ring-2 ring-indigo-300'
+                        : isFilled
+                          ? isNormal
+                            ? 'bg-emerald-500 text-white border-white'
+                            : 'bg-red-500 text-white border-white animate-pulse'
+                          : 'bg-white text-gray-500 border-gray-300'
                   }`}
-                  title={`${c.nama} (Klik untuk edit)`}
+                  title={isTD ? `${c.nama} (Tidak dinilai)` : c.nama}
                 >
-                  {isFilled ? compState.rata2_nilai.toString().split('.')[0] : (idx + 1)}
+                  {isTD ? '–' : isFilled ? compData.rata2_nilai.toString().split('.')[0] : (idx + 1)}
                 </button>
               );
             })}
           </div>
-
-          <div className="mt-4 flex space-x-4 text-[10px] font-mono text-gray-400">
-            <div className="flex items-center"><span className="w-2.5 h-2.5 bg-emerald-500 rounded-full mr-1"></span> Normal (≤145µm)</div>
-            <div className="flex items-center"><span className="w-2.5 h-2.5 bg-red-500 rounded-full mr-1"></span> Tidak Normal</div>
+          <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-[10px] font-mono text-gray-400 justify-center">
+            <span className="flex items-center gap-1"><span className="w-2 h-2 bg-emerald-500 rounded-full" /> Normal</span>
+            <span className="flex items-center gap-1"><span className="w-2 h-2 bg-red-500 rounded-full" /> Tidak Normal</span>
+            <span className="flex items-center gap-1"><span className="w-2 h-2 bg-slate-300 rounded-full" /> Tidak dinilai</span>
           </div>
         </div>
 
-        {/* Detailed inputs & Status List (7 cols) */}
-        <div className="lg:col-span-7 flex flex-col space-y-4">
-          
-          {/* Active editing drawer/panel */}
-          {activeComp !== null ? (
-            <div className="bg-slate-50/50 p-5 rounded-xl border border-indigo-250 shadow-inner flex flex-col space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-mono font-bold text-indigo-600 uppercase tracking-wider">
-                  Pengisian Ketebalan Cat #{activeComp + 1}
-                </span>
-                <span className="text-sm font-bold text-slate-800">
-                  {PAINT_COMPONENTS_STATIC[activeComp].nama}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                {PAINT_COMPONENTS_STATIC[activeComp].subParts.map((spName) => (
-                  <div key={spName}>
-                    <label className="block text-[10px] font-mono font-bold text-gray-400 uppercase tracking-widest mb-1">
-                      Bagian: {spName} (Microns)
-                    </label>
-                    <input
-                      id={`micron-input-${spName}`}
-                      type="number"
-                      step="0.1"
-                      min="0"
-                      max="1000"
-                      value={inputVal[spName] || ''}
-                      onChange={(e) => setInputVal({...inputVal, [spName]: e.target.value})}
-                      className="w-full text-sm font-mono border border-gray-250 bg-white text-gray-800 rounded-lg px-2.5 py-2"
-                      placeholder="110.0"
-                    />
-                  </div>
-                ))}
-              </div>
-
-              <div className="flex space-x-2.5">
-                <button
-                  id="save-paint-vals-btn"
-                  onClick={handleSaveSubParts}
-                  className="flex-grow flex items-center justify-center space-x-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs px-3.5 py-2.5 rounded-lg cursor-pointer shadow-sm transition-all shadow-indigo-100"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>Simpan Nilai Micron</span>
-                </button>
-                <button
-                  onClick={() => setActiveComp(null)}
-                  className="bg-gray-100 hover:bg-gray-200 text-gray-650 font-semibold text-xs px-4 py-2.5 rounded-lg cursor-pointer"
-                >
-                  Batal
-                </button>
-              </div>
+        {/* Tabel input — selalu tampil */}
+        <div className="lg:col-span-8">
+          <div className="bg-white rounded-xl border border-gray-150 shadow-sm overflow-hidden">
+            <div className="px-4 py-2.5 bg-slate-50 border-b border-gray-150 text-[10px] font-mono font-bold text-gray-400 uppercase tracking-widest">
+              Isian Nilai Micron per Komponen
             </div>
-          ) : (
-            <div className="p-5 bg-[#1A2B4A]/5 border border-[#1A2B4A]/10 rounded-xl text-center flex flex-col items-center justify-center py-8">
-              <Info className="w-6 h-6 text-[#1A2B4A] mb-1.5 opacity-70" />
-              <h5 className="text-xs font-bold text-[#1A2B4A] uppercase tracking-wide">Pilih Titik Sensor</h5>
-              <p className="text-[11px] text-gray-500 max-w-[240px] mt-1 mb-3">
-                Silakan ketuk titik bernomor pada diagram mobil untuk mengisi nilai mikron cat pada komponen tersebut.
-              </p>
-              <div className="flex space-x-2">
-                <button
-                  id="prefill-all-paint-normal-btn"
-                  onClick={() => {
-                    const presetComponents = PAINT_COMPONENTS_STATIC.map((c, i) => {
-                      const base = 100 + Math.random() * 25;
-                      const subParts = c.subParts.map(s => ({
-                        nama: s,
-                        nilai: Math.round((base + (Math.random() - 0.5) * 8) * 10) / 10
-                      }));
-                      const avg = subParts.reduce((a,b) => a+b.nilai,0) / subParts.length;
-                      return {
-                        id: `paint_${i}`,
-                        nama_komponen: c.nama,
-                        sub_parts: subParts,
-                        rata2_nilai: Math.round(avg * 10) / 10,
-                        kondisi: 'Normal' as const
-                      };
-                    });
-                    const totalSum = presetComponents.reduce((a, b) => a + b.rata2_nilai, 0);
-                    onChange({
-                      rata_rata_keseluruhan: Math.round((totalSum / presetComponents.length) * 10) / 10,
-                      components: presetComponents
-                    });
-                  }}
-                  className="bg-emerald-500 hover:bg-emerald-600 text-white text-[10px] font-bold py-1.5 px-3 rounded-lg flex items-center space-x-1 border border-white"
-                >
-                  <span>Auto-Fill: Mulus</span>
-                </button>
-                <button
-                  id="prefill-all-paint-abnormal-btn"
-                  onClick={() => {
-                    // Pre-fill with a repainted door, which creates an abnormal condition
-                    const presetComponents = PAINT_COMPONENTS_STATIC.map((c, i) => {
-                      const isRepainted = i === 4; // Door repainted
-                      const base = isRepainted ? 280 : (100 + Math.random() * 25);
-                      const subParts = c.subParts.map(s => ({
-                        nama: s,
-                        nilai: Math.round((base + (Math.random() - 0.5) * 6) * 10) / 10
-                      }));
-                      const avg = subParts.reduce((a,b) => a+b.nilai,0) / subParts.length;
-                      return {
-                        id: `paint_${i}`,
-                        nama_komponen: c.nama,
-                        sub_parts: subParts,
-                        rata2_nilai: Math.round(avg * 10) / 10,
-                        kondisi: 'Normal' as const // Recalculated below
-                      };
-                    });
-                    
-                    const totalSum = presetComponents.reduce((a, b) => a + b.rata2_nilai, 0);
-                    const globalAvg = Math.round((totalSum / presetComponents.length) * 10) / 10;
-                    
-                    const evaluated = presetComponents.map(c => ({
-                      ...c,
-                      kondisi: evaluatePaintComponent(c.rata2_nilai, globalAvg)
-                    }));
+            <div className="divide-y divide-gray-100 max-h-[480px] overflow-y-auto">
+              {PAINT_COMPONENTS_STATIC.map((compStatic, idx) => {
+                if (visibleSet && !visibleSet.has(idx)) return null;
+                const compData = data.components[idx];
+                const isTD = !!tidakDinilai[idx];
+                const isFilled = !isTD && compData && compData.rata2_nilai > 0;
+                const isNormal = !isFilled || compData?.kondisi === 'Normal';
+                const isHL = highlightIdx === idx;
 
-                    onChange({
-                      rata_rata_keseluruhan: globalAvg,
-                      components: evaluated
-                    });
-                  }}
-                  className="bg-red-500 hover:bg-red-600 text-white text-[10px] font-bold py-1.5 px-3 rounded-lg flex items-center space-x-1"
-                >
-                  <span>Auto-Fill: Siram Dempul</span>
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Table of components evaluated */}
-          <div className="bg-white rounded-xl border border-gray-150 overflow-hidden shadow-sm">
-            <div className="p-3 bg-slate-50 border-b border-gray-150 text-[10px] font-mono font-bold text-gray-400 uppercase tracking-widest">
-              Daftar Komponen & Status
-            </div>
-            <div className="divide-y divide-gray-100 max-h-[220px] overflow-y-auto">
-              {data.components.length === 0 ? (
-                <div className="p-5 text-center text-xs text-gray-400">Belum ada sensor terukur</div>
-              ) : (
-                data.components.map((c, i) => {
-                  if (!c || c.rata2_nilai === 0) return null;
-                  const isNormal = c.kondisi === 'Normal';
-                  return (
-                    <div key={i} className="p-2.5 px-4 flex items-center justify-between text-xs font-sans">
-                      <span className="font-semibold text-slate-800">{c.nama_komponen}</span>
-                      <div className="flex items-center space-x-4">
-                        <span className="font-mono text-gray-500 bg-slate-100/60 px-1.5 py-0.5 rounded">
-                          {c.rata2_nilai} µm
-                        </span>
-                        <span className={`inline-block border px-2 py-0.5 rounded text-[10px] font-bold leading-none font-sans ${
-                          isNormal 
-                            ? 'bg-emerald-50 border-emerald-200 text-emerald-700' 
-                            : 'bg-red-50 border-red-200 text-red-700'
+                return (
+                  <div
+                    id={`paint-row-${idx}`}
+                    key={idx}
+                    className={`px-4 py-3 transition-colors ${
+                      isTD
+                        ? 'bg-slate-50/80'
+                        : isHL
+                          ? 'bg-indigo-50/60'
+                          : 'hover:bg-slate-50/50'
+                    }`}
+                  >
+                    {/* Baris header */}
+                    <div className="flex items-center justify-between mb-2 gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className={`w-5 h-5 rounded-full text-[9px] font-mono font-bold flex items-center justify-center shrink-0 ${
+                          isTD ? 'bg-slate-300 text-slate-500' : 'bg-[#1A2B4A] text-white'
                         }`}>
-                          {isNormal ? 'Normal' : 'Tidak Normal'}
+                          {idx + 1}
+                        </span>
+                        <span className={`text-xs font-semibold truncate ${isTD ? 'text-slate-400 line-through' : 'text-slate-800'}`}>
+                          {compStatic.nama}
                         </span>
                       </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {/* Badge status */}
+                        {isTD ? (
+                          <span className="text-[9px] font-bold px-2 py-0.5 rounded-full border bg-slate-100 text-slate-500 border-slate-200 flex items-center gap-1">
+                            <MinusCircle className="w-3 h-3" /> Tidak dinilai
+                          </span>
+                        ) : isFilled ? (
+                          <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full border ${
+                            isNormal
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-red-50 text-red-700 border-red-200'
+                          }`}>
+                            {compData.rata2_nilai} µm · {isNormal ? 'Normal' : 'Tidak Normal'}
+                          </span>
+                        ) : null}
+
+                        {/* Toggle tidak dinilai */}
+                        <label className="flex items-center gap-1 cursor-pointer select-none text-[10px] font-semibold text-slate-500 hover:text-slate-700">
+                          <input
+                            type="checkbox"
+                            checked={isTD}
+                            onChange={() => handleToggleTidakDinilai(idx)}
+                            className="rounded border-gray-300 text-slate-500 focus:ring-slate-300 w-3.5 h-3.5 cursor-pointer"
+                          />
+                          <span className="hidden sm:inline whitespace-nowrap">Tidak dinilai</span>
+                        </label>
+                      </div>
                     </div>
-                  );
-                })
-              )}
+
+                    {/* Input sub-parts — dinonaktifkan saat tidak dinilai */}
+                    <div
+                      className={`grid gap-2 transition-opacity ${isTD ? 'opacity-30 pointer-events-none' : ''}`}
+                      style={{ gridTemplateColumns: `repeat(${compStatic.subParts.length}, 1fr)` }}
+                    >
+                      {compStatic.subParts.map(spName => (
+                        <div key={spName}>
+                          <label className="block text-[9px] font-mono font-bold text-gray-400 uppercase mb-1">
+                            {spName}
+                          </label>
+                          <input
+                            id={`paint-input-${idx}-${spName}`}
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            max="1000"
+                            value={vals[idx]?.[spName] ?? ''}
+                            onChange={e => handleChange(idx, spName, e.target.value)}
+                            onFocus={() => setHighlightIdx(idx)}
+                            disabled={isTD}
+                            placeholder="µm"
+                            className={`w-full text-sm font-mono border rounded-lg px-2.5 py-1.5 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-400 ${
+                              isHL ? 'border-indigo-300' : 'border-gray-200'
+                            }`}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
-
         </div>
+
       </div>
     </div>
   );

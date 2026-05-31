@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <!-- Maskable: safe zone is inner 80% (approx 205-307 center) — fill full background -->
+  <rect width="512" height="512" fill="#1A2B4A"/>
+  <!-- Shield (scaled up to be visible in safe zone) -->
+  <path d="M256 80 L390 140 L390 288 Q390 380 256 448 Q122 380 122 288 L122 140 Z" fill="#E2E8F0" opacity="0.12"/>
+  <path d="M256 95 L378 151 L378 286 Q378 370 256 432 Q134 370 134 286 L134 151 Z" fill="none" stroke="#E2E8F0" stroke-width="8" opacity="0.6"/>
+  <!-- Car -->
+  <rect x="166" y="276" width="180" height="60" rx="12" fill="#4F7CAC"/>
+  <rect x="190" y="228" width="132" height="60" rx="16" fill="#4F7CAC"/>
+  <circle cx="200" cy="344" r="22" fill="#1A2B4A" stroke="#E2E8F0" stroke-width="4"/>
+  <circle cx="312" cy="344" r="22" fill="#1A2B4A" stroke="#E2E8F0" stroke-width="4"/>
+  <!-- Check -->
+  <path d="M212 256 L240 284 L300 224" stroke="#34D399" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</svg>

@@ -6,20 +6,34 @@
 import React from 'react';
 import { 
   Plus, Calendar, ChevronRight, ChevronLeft, Save, 
-  MapPin, Camera, AlertCircle, Info, RefreshCw, X, ShieldAlert,
-  SlidersHorizontal, Check, CheckSquare, Sparkles, Star, Smartphone
+  MapPin, Camera, AlertCircle, Info, RefreshCw, X, LoaderCircle,
+  SlidersHorizontal, Check, CheckSquare, Sparkles, Star, Smartphone,
+  ClipboardList, Car, Wrench, Armchair, Gauge, Send, CheckCircle2
 } from 'lucide-react';
 import { 
   User, Inspection, InspectionStatus, Grade, PaintThicknessData,
-  ExteriorItem, InteriorItem, MechanicalItem, ChassisItem, TestDriveItem, InspectionPhoto
+  ExteriorItem, InteriorItem, MechanicalItem, ChassisItem, TestDriveItem, InspectionPhoto,
+  InspectionPhase, InspectionPhaseSection, InspectionPhaseStatus,
+  ExteriorZoneId, ExteriorZoneMode, KolongItem
 } from './types';
 import { MOCK_INSPECTIONS, MOCK_USERS_STATIC } from './data/mockInspections';
-import { 
-  EXTERIOR_COMPONENTS_STATIC, 
-  INTERIOR_COMPONENTS_STATIC, 
-  MECHANICAL_COMPONENTS_STATIC, 
-  CHASSIS_COMPONENTS_STATIC, 
+import {
+  applyExteriorQuickScanResult,
+  getPendingExteriorDetailItems,
+  markExteriorItemsNormal,
+  normalizeExteriorWorkflow
+} from './data/exteriorZones';
+import { getChassisItemsForLocation, getChassisItemsForZone, getChassisCountByZone } from './data/chassisLocations';
+import {
+  EXTERIOR_COMPONENTS_STATIC,
+  INTERIOR_COMPONENTS_STATIC,
+  MECHANICAL_COMPONENTS_STATIC,
+  CHASSIS_COMPONENTS_STATIC,
   TEST_DRIVE_COMPONENTS_STATIC,
+  KOLONG_INTERIOR_ROWS,
+  KODE_KONDISI_KOLONG,
+  DOKUMEN_NON_LEGALITAS_STATIC,
+  INTERIOR_MEKANIKAL_STATIC,
   MEREK_MOBIL_PRESETS,
   MODEL_MOBIL_PRESETS
 } from './data/componentsData';
@@ -29,6 +43,17 @@ import {
   calculateMechanicalGrade, calculateChassisGrade,
   calculateGrandTotalGrade
 } from './utils';
+import {
+  deleteInspection as deleteStoredInspection,
+  initializeInspectionStorage,
+  saveInspection,
+  saveInspectionPhotoAsset
+} from './storage/inspectionRepository';
+import {
+  compressInspectionPhoto,
+  createPhotoObjectUrl,
+  revokePhotoObjectUrl
+} from './utils/photoCompression';
 
 // Imports children components
 import Navbar from './components/Navbar';
@@ -38,16 +63,288 @@ import SupervisorDashboard from './components/SupervisorDashboard';
 import PaintThicknessSection from './components/PaintThicknessSection';
 import InspectionListSection from './components/InspectionListSection';
 import ReportPDFView from './components/ReportPDFView';
+import ExteriorZoneOverview from './components/ExteriorZoneOverview';
+import ExteriorQuickScanPanel from './components/ExteriorQuickScanPanel';
+import PendingExteriorDetailsPanel from './components/PendingExteriorDetailsPanel';
+
+interface InspectionPhaseConfig {
+  id: InspectionPhase;
+  label: string;
+  shortLabel: string;
+  description: string;
+  icon: React.ComponentType<{ className?: string }>;
+  sections: Array<{ id: InspectionPhaseSection; label: string }>;
+}
+
+const INSPECTION_PHASES: InspectionPhaseConfig[] = [
+  {
+    id: 1,
+    label: 'Persiapan',
+    shortLabel: 'Persiapan',
+    description: 'Detail kendaraan dan dokumentasi awal',
+    icon: ClipboardList,
+    sections: [
+      { id: 'vehicle_details', label: 'Detail Kendaraan' },
+      { id: 'initial_vehicle_photos', label: 'Foto Unit' },
+      { id: 'initial_documents', label: 'Dokumen' },
+      { id: 'initial_completeness', label: 'Kelengkapan' },
+      { id: 'dokumen_non_legalitas', label: 'Dokumen Lainnya' }
+    ]
+  },
+  {
+    id: 2,
+    label: 'Keliling Luar',
+    shortLabel: 'Keliling',
+    description: 'Ketebalan cat, kondisi eksterior, dan rangka',
+    icon: Car,
+    sections: [
+      { id: 'paint_thickness', label: 'Ketebalan Cat' },
+      { id: 'exterior', label: 'Eksterior' },
+      { id: 'chassis', label: 'Rangka Depan' },
+      { id: 'chassis_underbody', label: 'Rangka Bawah' }
+    ]
+  },
+  {
+    id: 3,
+    label: 'Kap Mesin',
+    shortLabel: 'Kap Mesin',
+    description: 'Pemeriksaan mekanikal dan mesin',
+    icon: Wrench,
+    sections: [
+      { id: 'mechanical', label: 'Mekanikal' }
+    ]
+  },
+  {
+    id: 4,
+    label: 'Di Dalam Mobil',
+    shortLabel: 'Interior',
+    description: 'Kondisi interior, pengujian kolong, dan detail tertunda',
+    icon: Armchair,
+    sections: [
+      { id: 'interior', label: 'Interior' },
+      { id: 'interior_mekanikal', label: 'Mekanikal Kabin' },
+      { id: 'kolong_interior', label: 'Pengujian Kolong' }
+    ]
+  },
+  {
+    id: 5,
+    label: 'Test Drive',
+    shortLabel: 'Test Drive',
+    description: 'Pengujian jalan dan rasa berkendara',
+    icon: Gauge,
+    sections: [
+      { id: 'test_drive', label: 'Test Drive' }
+    ]
+  },
+  {
+    id: 6,
+    label: 'Grading & Submit',
+    shortLabel: 'Submit',
+    description: 'Lengkapi foto masalah, grading, dan review',
+    icon: Send,
+    sections: [
+      { id: 'damage_photos', label: 'Foto Masalah' },
+      { id: 'grading', label: 'Grading' },
+      { id: 'review', label: 'Review & Submit' }
+    ]
+  }
+];
+
+const ORDERED_PHASE_SECTIONS = INSPECTION_PHASES.flatMap(phase => phase.sections.map(section => section.id));
+
+// Phase 2 zone-centric navigation constants
+const PHASE_2_ZONE_ORDER: ExteriorZoneId[] = ['front', 'left', 'rear', 'right'];
+const PHASE_2_SECTION_ORDER: InspectionPhaseSection[] = ['paint_thickness', 'exterior', 'chassis'];
+
+// Mapping paint component indices (from PAINT_COMPONENTS_STATIC) per zone
+const PAINT_ZONE_INDICES: Record<ExteriorZoneId, number[]> = {
+  front: [0, 2, 3, 7],  // Kap Mesin, Atap, Fender Kiri Depan, Fender Kanan Depan
+  left: [4, 5, 6],       // Pintu Kiri Depan, Pintu Kiri Belakang, Fender Kiri Belakang
+  rear: [1],             // Pintu Bagasi / Pintu Belakang
+  right: [8, 9, 10]      // Pintu Kanan Depan, Pintu Kanan Belakang, Fender Kanan Belakang
+};
+
+type PhotoCategory = InspectionPhoto['category'];
+type PhotoSource = NonNullable<InspectionPhoto['source']>;
+
+interface InitialPhotoSlot {
+  label: string;
+  category: PhotoCategory;
+  required: boolean;
+  legacyLabels?: string[];
+}
+
+const INITIAL_VEHICLE_PHOTO_SLOTS: InitialPhotoSlot[] = [
+  { label: 'Kiri Depan', category: 'vehicle_exterior', required: true },
+  { label: 'Kanan Depan', category: 'vehicle_exterior', required: true },
+  { label: 'Kanan Belakang', category: 'vehicle_exterior', required: true },
+  { label: 'Kiri Belakang', category: 'vehicle_exterior', required: true },
+  { label: 'Interior', category: 'vehicle_exterior', required: true },
+  { label: 'Ruang Mesin', category: 'vehicle_exterior', required: true, legacyLabels: ['Mesin'] }
+];
+
+const INITIAL_DOCUMENT_PHOTO_SLOTS: InitialPhotoSlot[] = [
+  { label: 'STNK', category: 'vehicle_document', required: true },
+  { label: 'BPKB', category: 'vehicle_document', required: false }
+];
+
+const INITIAL_COMPLETENESS_PHOTO_SLOTS: InitialPhotoSlot[] = [
+  { label: 'Odometer', category: 'unit_completeness', required: true },
+  { label: 'Head Unit Audio', category: 'unit_completeness', required: false },
+  { label: 'Bagasi', category: 'unit_completeness', required: false },
+  { label: 'Ban Cadangan', category: 'unit_completeness', required: false }
+];
+
+const REQUIRED_INITIAL_PHOTO_SLOTS = [
+  ...INITIAL_VEHICLE_PHOTO_SLOTS,
+  ...INITIAL_DOCUMENT_PHOTO_SLOTS,
+  ...INITIAL_COMPLETENESS_PHOTO_SLOTS
+].filter(slot => slot.required);
+
+const getPhotoSlotLabels = (slot: Pick<InitialPhotoSlot, 'label' | 'legacyLabels'>) => [
+  slot.label,
+  ...(slot.legacyLabels || [])
+];
+
+const findPhotoForSlot = (photos: InspectionPhoto[], slot: InitialPhotoSlot) =>
+  photos.find(
+    photo =>
+      photo.category === slot.category &&
+      getPhotoSlotLabels(slot).includes(photo.sub_label)
+  );
+
+const createInitialPhaseProgress = (): Partial<Record<InspectionPhase, InspectionPhaseStatus>> => ({
+  1: 'in_progress',
+  2: 'not_started',
+  3: 'not_started',
+  4: 'not_started',
+  5: 'not_started',
+  6: 'not_started'
+});
+
+const getPhaseConfig = (phaseId: InspectionPhase) =>
+  INSPECTION_PHASES.find(phase => phase.id === phaseId)!;
+
+const getPhaseForSection = (sectionId: InspectionPhaseSection) =>
+  INSPECTION_PHASES.find(phase => phase.sections.some(section => section.id === sectionId))!.id;
+
+const getFirstSectionForPhase = (phaseId: InspectionPhase) =>
+  getPhaseConfig(phaseId).sections[0].id;
+
+const getMissingDamagePhotoLabels = (inspection: Inspection) => {
+  const requiredLabels: string[] = [];
+  const damagePhotos = (inspection.photos || []).filter(
+    photo => photo.category === 'damage_detail'
+  );
+  const hasDamagePhoto = (itemId: string, componentName: string, label: string) =>
+    damagePhotos.some(
+      photo =>
+        photo.inspection_item_id === itemId ||
+        photo.komponen_ref === componentName ||
+        photo.sub_label === label
+    );
+  const requireDamagePhoto = (itemId: string, componentName: string, label: string) => {
+    if (!hasDamagePhoto(itemId, componentName, label)) {
+      requiredLabels.push(label);
+    }
+  };
+
+  inspection.paintThickness?.components.forEach(component => {
+    if (component.kondisi !== 'Normal' && !component.tidak_dinilai) {
+      const label = `${component.nama_komponen} > Ketebalan Cat Tidak Normal`;
+      requireDamagePhoto(component.id, component.nama_komponen, label);
+    }
+  });
+  inspection.exterior?.forEach(item => {
+    if (item.kondisi !== 'Normal' && !item.tidak_dinilai) {
+      const label = `${item.komponen} > ${item.kondisi}`;
+      requireDamagePhoto(item.id, item.komponen, label);
+    }
+  });
+  inspection.interior?.items.forEach(item => {
+    if (item.kondisi !== 'Normal' && !item.tidak_dinilai) {
+      const label = `${item.komponen} > ${item.kondisi}`;
+      requireDamagePhoto(item.id, item.komponen, label);
+    }
+  });
+  inspection.mechanical?.items.forEach(item => {
+    if (item.kondisi !== 'Normal' && !item.tidak_dinilai) {
+      const label = `${item.komponen} > ${item.kondisi}`;
+      requireDamagePhoto(item.id, item.komponen, label);
+    }
+  });
+  inspection.chassis?.items.forEach(item => {
+    if (item.kondisi !== 'Normal' && !item.tidak_dinilai) {
+      const label = `${item.komponen} > ${item.kondisi}`;
+      requireDamagePhoto(item.id, item.komponen, label);
+    }
+  });
+
+  return requiredLabels;
+};
+
+const getSubmitValidationErrors = (inspection: Inspection) => {
+  const errors: string[] = [];
+  const requiredVehicleFields = [
+    inspection.no_polisi,
+    inspection.merek,
+    inspection.tahun,
+    inspection.km,
+    inspection.nomor_rangka,
+    inspection.bahan_bakar
+  ];
+  const missingInitialPhotoLabels = REQUIRED_INITIAL_PHOTO_SLOTS
+    .filter(slot => !findPhotoForSlot(inspection.photos || [], slot))
+    .map(slot => slot.label);
+  const missingDamagePhotos = getMissingDamagePhotoLabels(inspection);
+  const pendingExteriorDetailCount =
+    normalizeExteriorWorkflow(inspection).exterior_workflow?.pending_detail_item_ids.length || 0;
+
+  if (requiredVehicleFields.some(value => !value)) {
+    errors.push('Lengkapi detail kendaraan wajib: nomor polisi, merek, tahun, KM, nomor rangka, dan bahan bakar.');
+  }
+  if (missingInitialPhotoLabels.length > 0) {
+    errors.push(`Lengkapi foto dokumentasi awal wajib: ${missingInitialPhotoLabels.join(', ')}.`);
+  }
+  if (missingDamagePhotos.length > 0) {
+    errors.push(`${missingDamagePhotos.length} item bermasalah masih memerlukan foto.`);
+  }
+  if (pendingExteriorDetailCount > 0) {
+    errors.push(`${pendingExteriorDetailCount} item hasil scan cepat masih perlu dilengkapi.`);
+  }
+  if (
+    !inspection.grade_eksterior ||
+    !inspection.grade_interior ||
+    !inspection.grade_mekanikal ||
+    !inspection.grade_rangka ||
+    !inspection.total_grade
+  ) {
+    errors.push('Lengkapi pemeriksaan agar grade setiap kategori dapat dihitung.');
+  }
+  if (!inspection.harga_min || !inspection.harga_max) {
+    errors.push('Isi harga rekomendasi minimum dan maksimum.');
+  } else if (inspection.harga_min > inspection.harga_max) {
+    errors.push('Harga minimum tidak boleh lebih besar dari harga maksimum.');
+  }
+  if (inspection.grade_overridden && !inspection.grade_override_reason?.trim()) {
+    errors.push('Isi alasan koreksi grade manual.');
+  }
+
+  return errors;
+};
 
 // Preset default values for newly created inspections
 const createEmptyInspection = (id: string, user: User): Inspection => {
   const dateStr = new Date().toISOString().split('T')[0];
   
-  return {
+  return normalizeExteriorWorkflow({
     id: id,
     inspector_id: user.id,
     inspector_name: user.name,
     status: 'draft',
+    current_phase: 1,
+    active_phase_section: 'vehicle_details',
+    phase_progress: createInitialPhaseProgress(),
     tanggal_inspeksi: dateStr,
     lokasi_inspeksi: user.location || 'Jakarta Pusat',
     no_polisi: '',
@@ -119,22 +416,50 @@ const createEmptyInspection = (id: string, user: User): Inspection => {
         status_periksa: 'Normal'
       }))
     },
+
+    dokumen_non_legalitas: {
+      catatan_general: '',
+      items: DOKUMEN_NON_LEGALITAS_STATIC.map((comp, idx) => ({
+        id: `dok_${idx}`,
+        komponen: comp,
+        kondisi: 'Normal'
+      }))
+    },
+
+    interior_mekanikal: {
+      catatan_general: '',
+      items: INTERIOR_MEKANIKAL_STATIC.map((comp, idx) => ({
+        id: `imek_${idx}`,
+        komponen: comp,
+        kondisi: 'Normal'
+      }))
+    },
+
+    kolong_interior: {
+      catatan_general: '',
+      items: KOLONG_INTERIOR_ROWS.flatMap((row, ri) => [
+        { id: `kol_${ri * 2}`, komponen: row.kanan, kondisi: 'Normal' },
+        { id: `kol_${ri * 2 + 1}`, komponen: row.kiri, kondisi: 'Normal' }
+      ])
+    },
     
     photos: [],
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString()
-  };
+  });
 };
 
 export default function App() {
   const [currentUser, setCurrentUser] = React.useState<User | null>(null);
-  const [isOffline, setIsOffline] = React.useState(false);
+  const [isOffline, setIsOffline] = React.useState(() => !navigator.onLine);
   const [inspections, setInspections] = React.useState<Inspection[]>([]);
   const [currentView, setCurrentView] = React.useState<'login' | 'dashboard' | 'form' | 'report'>('login');
   
-  // Stepper & Active sessions states
+  // Workflow & active session states
   const [activeInspectionId, setActiveInspectionId] = React.useState<string | null>(null);
-  const [activeStep, setActiveStep] = React.useState<number>(1);
+  const [activePhase, setActivePhase] = React.useState<InspectionPhase>(1);
+  const [activePhaseSection, setActivePhaseSection] = React.useState<InspectionPhaseSection>('vehicle_details');
+  const [activeExteriorZone, setActiveExteriorZone] = React.useState<ExteriorZoneId>('front');
   const [reportViewId, setReportViewId] = React.useState<string | null>(null);
 
   // Sync queues
@@ -146,27 +471,63 @@ export default function App() {
   const [showConfirmModal, setShowConfirmModal] = React.useState(false);
   const [showSuccessScreen, setShowSuccessScreen] = React.useState(false);
 
-  // Simulated Camera states
-  const [activeCameraLabel, setActiveCameraLabel] = React.useState<string | null>(null);
-  const [activeCameraCategory, setActiveCameraCategory] = React.useState<string | null>(null);
-  const [activeCameraIndex, setActiveCameraIndex] = React.useState<number | null>(null);
-  const [cameraStream, setCameraStream] = React.useState<MediaStream | null>(null);
-  const [webcamAvailable, setWebcamAvailable] = React.useState(false);
-  const videoRef = React.useRef<HTMLVideoElement>(null);
+  // Native camera and gallery input states
+  const [processingPhotoLabel, setProcessingPhotoLabel] = React.useState<string | null>(null);
+  const cameraInputRef = React.useRef<HTMLInputElement>(null);
+  const pendingPhotoCaptureRef = React.useRef<{
+    inspectionId: string;
+    category: PhotoCategory;
+    label: string;
+    inspectionItemId?: string;
+    replacingPhotoId?: string;
+    komponenRef?: string;
+  } | null>(null);
 
-  // Initialize data from mock data & LocalStorage
+  // Initialize IndexedDB and migrate the legacy localStorage data once.
   React.useEffect(() => {
-    const saved = localStorage.getItem('otosure_inspections');
-    if (saved) {
-      try {
-        setInspections(JSON.parse(saved));
-      } catch (e) {
-        setInspections(MOCK_INSPECTIONS);
+    let isActive = true;
+
+    initializeInspectionStorage(MOCK_INSPECTIONS)
+      .then(storedInspections => {
+        if (isActive) {
+          setInspections(storedInspections);
+        }
+      })
+      .catch(error => {
+        console.error('Gagal memuat data inspeksi dari IndexedDB:', error);
+        if (isActive) {
+          // Keep the app usable if IndexedDB is unavailable in a restricted browser.
+          setInspections(MOCK_INSPECTIONS);
+        }
+      });
+
+    return () => {
+      isActive = false;
+    };
+  }, []);
+
+  // Deteksi online/offline nyata dari browser
+  React.useEffect(() => {
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  // Terima pesan dari Service Worker (TRIGGER_SYNC saat background sync)
+  React.useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    const handleSWMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'TRIGGER_SYNC') {
+        handleTriggerSync();
       }
-    } else {
-      localStorage.setItem('otosure_inspections', JSON.stringify(MOCK_INSPECTIONS));
-      setInspections(MOCK_INSPECTIONS);
-    }
+    };
+    navigator.serviceWorker.addEventListener('message', handleSWMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', handleSWMessage);
   }, []);
 
   // Sync to database simulated triggers
@@ -180,23 +541,58 @@ export default function App() {
     }
   }, [isOffline]);
 
-  // Persist inspections helper
-  const handleSaveInspectionsListList = (updated: Inspection[]) => {
-    setInspections(updated);
-    localStorage.setItem('otosure_inspections', JSON.stringify(updated));
-    if (isOffline) {
-      setSyncPendingCount(prev => prev + 1);
-    }
-  };
-
   const activeInspection = React.useMemo(() => {
     return inspections.find(i => i.id === activeInspectionId) || null;
   }, [inspections, activeInspectionId]);
+  const phaseProgress = activeInspection?.phase_progress || createInitialPhaseProgress();
+  const completedPhaseCount = INSPECTION_PHASES.filter(
+    phase => phaseProgress[phase.id] === 'completed'
+  ).length;
+  const workflowProgressPercent =
+    activeInspection?.status === 'submitted' || activeInspection?.status === 'reviewed'
+      ? 100
+      : Math.min(100, Math.round(((completedPhaseCount + 0.5) / INSPECTION_PHASES.length) * 100));
+  const activeSubmitValidationErrors = activeInspection
+    ? getSubmitValidationErrors(activeInspection)
+    : [];
+  const activeExteriorItems = (activeInspection?.exterior || []).filter(
+    item => item.zone_id === activeExteriorZone || item.is_shared_zone_item
+  );
+  const pendingExteriorDetails = activeInspection
+    ? getPendingExteriorDetailItems(activeInspection)
+    : { exteriorItems: [], paintComponents: [] };
+  const activeZoneChassisItems = getChassisItemsForZone(
+    activeInspection?.chassis?.items || [],
+    activeExteriorZone
+  );
+  const chassisCountByZone = getChassisCountByZone(activeInspection?.chassis?.items || []);
 
   // Trigger notifications
   const triggerToast = (msg: string) => {
     setSaveToast(msg);
     setTimeout(() => setSaveToast(null), 2500);
+  };
+
+  // Persist one changed inspection without blocking the form UI.
+  const persistInspection = (inspection: Inspection) => {
+    void saveInspection(inspection).catch(error => {
+      console.error('Gagal menyimpan inspeksi ke IndexedDB:', error);
+      triggerToast('Penyimpanan lokal gagal. Coba muat ulang aplikasi.');
+    });
+  };
+
+  const handleSaveInspectionList = (updated: Inspection[], changedInspection: Inspection) => {
+    setInspections(updated);
+    persistInspection(changedInspection);
+    if (isOffline) {
+      setSyncPendingCount(prev => prev + 1);
+      // Daftarkan background sync agar SW memproses saat kembali online
+      if ('serviceWorker' in navigator && 'SyncManager' in window) {
+        navigator.serviceWorker.ready
+          .then(reg => (reg as ServiceWorkerRegistration & { sync: { register(tag: string): Promise<void> } }).sync.register('sync-inspections'))
+          .catch(() => {});
+      }
+    }
   };
 
   // Login handler
@@ -211,7 +607,9 @@ export default function App() {
     setCurrentUser(null);
     setCurrentView('login');
     setActiveInspectionId(null);
-    setActiveStep(1);
+    setActivePhase(1);
+    setActivePhaseSection('vehicle_details');
+    setActiveExteriorZone('front');
   };
 
   // Delete draft handler
@@ -219,7 +617,14 @@ export default function App() {
     const confirmed = window.confirm('Apakah Anda yakin ingin menghapus draf pemeriksaan ini?');
     if (confirmed) {
       const updated = inspections.filter(i => i.id !== id);
-      handleSaveInspectionsListList(updated);
+      setInspections(updated);
+      void deleteStoredInspection(id).catch(error => {
+        console.error('Gagal menghapus inspeksi dari IndexedDB:', error);
+        triggerToast('Gagal menghapus draf dari penyimpanan lokal.');
+      });
+      if (isOffline) {
+        setSyncPendingCount(prev => prev + 1);
+      }
       triggerToast('Draf inspeksi berhasil dihapus.');
     }
   };
@@ -230,19 +635,25 @@ export default function App() {
     const newId = `session_${Math.random().toString(36).substr(2, 9)}`;
     const newIns = createEmptyInspection(newId, currentUser);
     const updated = [newIns, ...inspections];
-    handleSaveInspectionsListList(updated);
+    handleSaveInspectionList(updated, newIns);
 
     setActiveInspectionId(newId);
-    setActiveStep(1);
+    setActivePhase(1);
+    setActivePhaseSection('vehicle_details');
+    setActiveExteriorZone('front');
     setCurrentView('form');
     triggerToast('Memulai sesi inspeksi baru.');
   };
 
   // Resume inspect session from list
   const handleEditInspection = (id: string) => {
+    const inspection = inspections.find(item => item.id === id);
+    const phase = inspection?.current_phase || 1;
+
     setActiveInspectionId(id);
-    // Find last filled or default step 1
-    setActiveStep(1);
+    setActivePhase(phase);
+    setActivePhaseSection(inspection?.active_phase_section || getFirstSectionForPhase(phase));
+    setActiveExteriorZone('front');
     setCurrentView('form');
   };
 
@@ -255,28 +666,42 @@ export default function App() {
   // Save draft state explicitly
   const handleSaveDraft = () => {
     if (!activeInspection) return;
+    let savedInspection = activeInspection;
     const updated = inspections.map(i => {
       if (i.id === activeInspection.id) {
-        return {
+        const nextProgress = {
+          ...createInitialPhaseProgress(),
+          ...(activeInspection.phase_progress || {}),
+          [activePhase]: activeInspection.phase_progress?.[activePhase] || 'in_progress'
+        };
+        savedInspection = {
           ...activeInspection,
           status: 'in_progress' as const,
+          current_phase: activePhase,
+          active_phase_section: activePhaseSection,
+          phase_progress: nextProgress,
           updated_at: new Date().toISOString()
         };
+        return savedInspection;
       }
       return i;
     });
-    handleSaveInspectionsListList(updated);
+    handleSaveInspectionList(updated, savedInspection);
     triggerToast('Draf berhasil disimpan pukul ' + new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }));
   };
 
-  // Auto-save simulation (simulated every 30 seconds for rich UX)
+  // Keep a ref to the latest handleSaveDraft so the interval never captures a stale closure.
+  const handleSaveDraftRef = React.useRef(handleSaveDraft);
   React.useEffect(() => {
-    let timer: any;
-    if (currentView === 'form' && activeInspection) {
-      timer = setInterval(() => {
-        handleSaveDraft();
-      }, 30000);
-    }
+    handleSaveDraftRef.current = handleSaveDraft;
+  });
+
+  // Auto-save every 30 seconds while the form is open.
+  React.useEffect(() => {
+    if (currentView !== 'form' || !activeInspection) return;
+    const timer = setInterval(() => {
+      handleSaveDraftRef.current();
+    }, 30000);
     return () => clearInterval(timer);
   }, [currentView, activeInspectionId]);
 
@@ -292,13 +717,25 @@ export default function App() {
   // Step state change handler
   const handleUpdateStepData = (fields: Partial<Inspection>) => {
     if (!activeInspectionId) return;
+    let changedInspection: Inspection | null = null;
     const updated = inspections.map(i => {
       if (i.id === activeInspectionId) {
-        const fullUpdate = {
+        const nextProgress = {
+          ...createInitialPhaseProgress(),
+          ...(i.phase_progress || {})
+        };
+        if (nextProgress[activePhase] === 'not_started') {
+          nextProgress[activePhase] = 'in_progress';
+        }
+
+        const fullUpdate = normalizeExteriorWorkflow({
           ...i,
+          current_phase: i.current_phase || activePhase,
+          active_phase_section: i.active_phase_section || activePhaseSection,
+          phase_progress: nextProgress,
           ...fields,
           updated_at: new Date().toISOString()
-        };
+        });
 
         // If grading fields or lists changed, recalculate grades in real-time!
         let extGrade = fullUpdate.grade_eksterior;
@@ -347,178 +784,491 @@ export default function App() {
           }
         }
 
+        changedInspection = fullUpdate;
         return fullUpdate;
       }
       return i;
     });
     setInspections(updated);
-    localStorage.setItem('otosure_inspections', JSON.stringify(updated));
+    if (changedInspection) {
+      persistInspection(changedInspection);
+    }
   };
 
-  // Navigates steps with basic validations
-  const handleNextStep = () => {
-    if (!activeInspection) return;
-    
-    // Step 1 check mandatory
-    if (activeStep === 1) {
-      const { no_polisi, merek, tahun, km, nomor_rangka } = activeInspection;
-      if (!no_polisi || !merek || !tahun || !km || !nomor_rangka) {
-        setSubmitError('Harap lengkapi semua bidang bertanda bintang (*) sebelum melanjutkan.');
-        return;
-      }
-      setSubmitError(null);
+  const handleNavigateToSection = (nextSection: InspectionPhaseSection) => {
+    const nextPhase = getPhaseForSection(nextSection);
+    const nextProgress = {
+      ...(activeInspection?.phase_progress || createInitialPhaseProgress())
+    };
+
+    if (nextPhase > activePhase) {
+      nextProgress[activePhase] = 'completed';
+    }
+    if (!nextProgress[nextPhase] || nextProgress[nextPhase] === 'not_started') {
+      nextProgress[nextPhase] = 'in_progress';
     }
 
-    if (activeStep < 13) {
-      setActiveStep(prev => prev + 1);
-      window.scrollTo(0, 0);
+    setActivePhase(nextPhase);
+    setActivePhaseSection(nextSection);
+    setSubmitError(null);
+    handleUpdateStepData({
+      current_phase: nextPhase,
+      active_phase_section: nextSection,
+      phase_progress: nextProgress
+    });
+    window.scrollTo(0, 0);
+  };
+
+  const handleNavigateToPhase = (phase: InspectionPhase) => {
+    const currentSectionBelongsToPhase = getPhaseForSection(activePhaseSection) === phase;
+    handleNavigateToSection(
+      currentSectionBelongsToPhase ? activePhaseSection : getFirstSectionForPhase(phase)
+    );
+  };
+
+  const handleAdvanceZoneInPhase2 = (zoneId: ExteriorZoneId, sectionId: InspectionPhaseSection) => {
+    if (!activeInspection?.exterior_workflow) return;
+    const now = new Date().toISOString();
+    const currentZone = activeInspection.exterior_workflow.zones[zoneId];
+    const nextProgress = {
+      ...(activeInspection.phase_progress || createInitialPhaseProgress()),
+      2: 'in_progress' as const
+    };
+    setActivePhase(2);
+    setActivePhaseSection(sectionId);
+    setActiveExteriorZone(zoneId);
+    setSubmitError(null);
+    handleUpdateStepData({
+      current_phase: 2,
+      active_phase_section: sectionId,
+      phase_progress: nextProgress,
+      exterior_workflow: {
+        ...activeInspection.exterior_workflow,
+        zones: {
+          ...activeInspection.exterior_workflow.zones,
+          [zoneId]: {
+            ...currentZone,
+            opened_at: currentZone.opened_at || now,
+            updated_at: now
+          }
+        }
+      }
+    });
+    window.scrollTo(0, 0);
+  };
+
+  const handleNextStep = () => {
+    if (activePhase === 2) {
+      const sectionIdx = PHASE_2_SECTION_ORDER.indexOf(activePhaseSection as InspectionPhaseSection);
+      if (sectionIdx >= 0 && sectionIdx < PHASE_2_SECTION_ORDER.length - 1) {
+        handleAdvanceZoneInPhase2(activeExteriorZone, PHASE_2_SECTION_ORDER[sectionIdx + 1]);
+      } else {
+        const zoneIdx = PHASE_2_ZONE_ORDER.indexOf(activeExteriorZone);
+        if (zoneIdx < PHASE_2_ZONE_ORDER.length - 1) {
+          handleAdvanceZoneInPhase2(PHASE_2_ZONE_ORDER[zoneIdx + 1], 'paint_thickness');
+        } else {
+          handleNavigateToSection(getFirstSectionForPhase(3));
+        }
+      }
+      return;
+    }
+    const sectionIndex = ORDERED_PHASE_SECTIONS.indexOf(activePhaseSection);
+    if (sectionIndex < ORDERED_PHASE_SECTIONS.length - 1) {
+      handleNavigateToSection(ORDERED_PHASE_SECTIONS[sectionIndex + 1]);
     }
   };
 
   const handlePrevStep = () => {
-    if (activeStep > 1) {
-      setActiveStep(prev => prev - 1);
-      window.scrollTo(0, 0);
-    }
-  };
-
-  // Live native webcam capture handler
-  const handleOpenWebcam = async (category: string, label: string, index?: number) => {
-    setActiveCameraCategory(category);
-    setActiveCameraLabel(label);
-    if (index !== undefined) setActiveCameraIndex(index);
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-      setCameraStream(stream);
-      setWebcamAvailable(true);
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
+    if (activePhase === 2) {
+      const sectionIdx = PHASE_2_SECTION_ORDER.indexOf(activePhaseSection as InspectionPhaseSection);
+      if (sectionIdx > 0) {
+        handleAdvanceZoneInPhase2(activeExteriorZone, PHASE_2_SECTION_ORDER[sectionIdx - 1]);
+      } else {
+        const zoneIdx = PHASE_2_ZONE_ORDER.indexOf(activeExteriorZone);
+        if (zoneIdx > 0) {
+          handleAdvanceZoneInPhase2(
+            PHASE_2_ZONE_ORDER[zoneIdx - 1],
+            PHASE_2_SECTION_ORDER[PHASE_2_SECTION_ORDER.length - 1]
+          );
+        } else {
+          const phase1Sections = getPhaseConfig(1).sections;
+          handleNavigateToSection(phase1Sections[phase1Sections.length - 1].id);
+        }
       }
-    } catch (e) {
-      // Fallback if rejected / sandbox iframe
-      setWebcamAvailable(false);
+      return;
+    }
+    const sectionIndex = ORDERED_PHASE_SECTIONS.indexOf(activePhaseSection);
+    if (sectionIndex > 0) {
+      handleNavigateToSection(ORDERED_PHASE_SECTIONS[sectionIndex - 1]);
     }
   };
 
-  // Closes stream
-  const handleCloseWebcam = () => {
-    if (cameraStream) {
-      cameraStream.getTracks().forEach(t => t.stop());
-      setCameraStream(null);
-    }
-    setActiveCameraCategory(null);
-    setActiveCameraLabel(null);
-    setActiveCameraIndex(null);
-  };
+  const handleSelectExteriorZone = (zoneId: ExteriorZoneId) => {
+    if (!activeInspection?.exterior_workflow) return;
 
-  // Capture image handler
-  const handleCaptureWebcam = () => {
-    if (!activeInspection || !activeCameraCategory || !activeCameraLabel) return;
-
-    let targetUrl = '';
-    
-    // If real camera available, grab frames
-    if (webcamAvailable && videoRef.current) {
-      const canvas = document.createElement('canvas');
-      canvas.width = 640;
-      canvas.height = 480;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
-        targetUrl = canvas.toDataURL('image/jpeg');
+    const now = new Date().toISOString();
+    const currentZone = activeInspection.exterior_workflow.zones[zoneId];
+    setActiveExteriorZone(zoneId);
+    handleUpdateStepData({
+      exterior_workflow: {
+        ...activeInspection.exterior_workflow,
+        zones: {
+          ...activeInspection.exterior_workflow.zones,
+          [zoneId]: {
+            ...currentZone,
+            opened_at: currentZone.opened_at || now,
+            updated_at: now
+          }
+        }
       }
-    } else {
-      // Pre-decided aesthetic placeholders based on item for superb usability
-      const placeholders: Record<string, string> = {
-        'Kiri Depan': 'https://images.unsplash.com/photo-1549399542-7e3f8b79c341?w=500&auto=format&fit=crop',
-        'Kanan Depan': 'https://images.unsplash.com/photo-1503376780353-7e6692767b70?w=500&auto=format&fit=crop',
-        'Kanan Belakang': 'https://images.unsplash.com/photo-1552519507-da3b142c6e3d?w=500&auto=format&fit=crop',
-        'Kiri Belakang': 'https://images.unsplash.com/photo-1511919884226-fd3cad34687c?w=500&auto=format&fit=crop',
-        'Interior': 'https://images.unsplash.com/photo-1568605117036-5fe5e7bab0b7?w=500&auto=format&fit=crop',
-        'Mesin': 'https://images.unsplash.com/photo-1486006920555-c77dce18193b?w=500&auto=format&fit=crop',
-        'STNK': 'https://images.unsplash.com/photo-1554415707-6e8cfc93fe23?w=500&auto=format&fit=crop',
-        'BPKB': 'https://images.unsplash.com/photo-1450133064473-71024230f91b?w=500&auto=format&fit=crop',
-        'Odometer': 'https://images.unsplash.com/photo-1542282088-fe8426682b8f?w=500&auto=format&fit=crop',
-        'Head Unit Audio': 'https://images.unsplash.com/photo-1617814076367-b759c7d7e738?w=500&auto=format&fit=crop',
-        'Bagasi': 'https://images.unsplash.com/photo-1506015391300-4802dc74de2e?w=500&auto=format&fit=crop',
-        'Ban Cadangan': 'https://images.unsplash.com/photo-1580273916550-e323be2ae537?w=500&auto=format&fit=crop'
-      };
+    });
+  };
 
-      targetUrl = placeholders[activeCameraLabel] || 'https://images.unsplash.com/photo-1503376780353-7e6692767b70?w=500&auto=format&fit=crop';
-    }
+  const handleChangeExteriorZoneMode = (mode: ExteriorZoneMode) => {
+    if (!activeInspection?.exterior_workflow) return;
 
-    const newPhoto: InspectionPhoto = {
-      id: `photo_${Math.random().toString(36).substr(2, 9)}`,
-      category: activeCameraCategory as any,
-      sub_label: activeCameraLabel,
-      file_url: targetUrl,
-      file_name: `${activeCameraLabel.toLowerCase().replace(/\s/g, '_')}.jpg`,
-      uploaded_at: new Date().toISOString()
+    const now = new Date().toISOString();
+    const currentZone = activeInspection.exterior_workflow.zones[activeExteriorZone];
+    handleUpdateStepData({
+      exterior_workflow: {
+        ...activeInspection.exterior_workflow,
+        zones: {
+          ...activeInspection.exterior_workflow.zones,
+          [activeExteriorZone]: {
+            ...currentZone,
+            mode,
+            opened_at: currentZone.opened_at || now,
+            updated_at: now
+          }
+        }
+      }
+    });
+  };
+
+  const handleRequestPhoto = (
+    category: PhotoCategory,
+    label: string,
+    source: PhotoSource,
+    inspectionItemId?: string,
+    replacingPhotoId?: string,
+    komponenRef?: string
+  ) => {
+    if (!activeInspection) return;
+
+    pendingPhotoCaptureRef.current = {
+      inspectionId: activeInspection.id,
+      category,
+      label,
+      inspectionItemId,
+      replacingPhotoId,
+      komponenRef
     };
 
-    const updatedPhotos = [...(activeInspection.photos || [])].filter(p => p.sub_label !== activeCameraLabel);
-    updatedPhotos.push(newPhoto);
+    cameraInputRef.current?.click();
+  };
 
-    handleUpdateStepData({ photos: updatedPhotos });
-    handleCloseWebcam();
-    triggerToast(`Foto ${activeCameraLabel} berhasil disimpan!`);
+  const handleUpdateExteriorWorkflow = (inspection: Inspection) => {
+    handleUpdateStepData({
+      exterior: inspection.exterior,
+      exterior_workflow: inspection.exterior_workflow
+    });
+  };
+
+  const handleExteriorQuickScanResult = (
+    item: ExteriorItem,
+    result: 'normal' | 'problem'
+  ) => {
+    if (!activeInspection) return;
+
+    handleUpdateExteriorWorkflow(applyExteriorQuickScanResult(activeInspection, item.id, result));
+
+    if (result === 'problem') {
+      handleRequestPhoto(
+        'damage_detail',
+        `${item.komponen} > Scan Cepat`,
+        'camera',
+        item.id,
+        undefined,
+        item.komponen
+      );
+    }
+  };
+
+  const handleExteriorQuickScanGallery = (item: ExteriorItem) => {
+    if (!activeInspection) return;
+
+    handleUpdateExteriorWorkflow(applyExteriorQuickScanResult(activeInspection, item.id, 'problem'));
+    handleRequestPhoto(
+      'damage_detail',
+      `${item.komponen} > Scan Cepat`,
+      'gallery',
+      item.id,
+      undefined,
+      item.komponen
+    );
+  };
+
+  const handleMarkExteriorItemsNormal = (items: ExteriorItem[]) => {
+    if (!activeInspection || items.length === 0) return;
+
+    const confirmed = window.confirm(
+      `Tandai ${items.length} item pada zona ini sebagai Normal? Item tetap dapat diubah satu per satu.`
+    );
+    if (!confirmed) return;
+
+    handleUpdateExteriorWorkflow(
+      markExteriorItemsNormal(activeInspection, items.map(item => item.id))
+    );
+    triggerToast(`${items.length} item ditandai Normal.`);
+  };
+
+  const handleChangeActiveExteriorItems = (updatedItems: ExteriorItem[]) => {
+    if (!activeInspection?.exterior) return;
+
+    const updatedItemsById = new Map(updatedItems.map(item => [item.id, item]));
+    handleUpdateStepData({
+      exterior: activeInspection.exterior.map(item => updatedItemsById.get(item.id) || item)
+    });
+  };
+
+  const handleCompletePendingExteriorItem = (
+    itemId: string,
+    fields: Partial<ExteriorItem>
+  ) => {
+    if (!activeInspection?.exterior) return;
+
+    handleUpdateStepData({
+      exterior: activeInspection.exterior.map(item =>
+        item.id === itemId ? { ...item, ...fields } : item
+      )
+    });
+    triggerToast('Detail temuan eksterior diperbarui.');
+  };
+
+  const handleRequestPendingExteriorPhoto = (
+    item: ExteriorItem,
+    source: PhotoSource
+  ) => {
+    handleRequestPhoto(
+      'damage_detail',
+      `${item.komponen} > Scan Cepat`,
+      source,
+      item.id,
+      undefined,
+      item.komponen
+    );
+  };
+
+  const getInspectionItemCondition = (item: {
+    kondisi?: string;
+    status_periksa?: string;
+  }) => item.status_periksa || item.kondisi || 'Tidak Normal';
+
+  const handleRequestInspectionItemPhoto = (
+    item: {
+      id: string;
+      komponen: string;
+      kondisi?: string;
+      status_periksa?: string;
+    },
+    source: PhotoSource
+  ) => {
+    const condition = getInspectionItemCondition(item);
+    handleRequestPhoto(
+      'damage_detail',
+      `${item.komponen} > ${condition}`,
+      source,
+      item.id,
+      undefined,
+      item.komponen
+    );
+  };
+
+  const getInspectionItemPhotoCount = (item: { id: string; komponen: string }) =>
+    (activeInspection?.photos || []).filter(
+      photo =>
+        photo.category === 'damage_detail' &&
+        (photo.inspection_item_id === item.id || photo.komponen_ref === item.komponen)
+    ).length;
+
+  const handleChangeVisibleChassisItems = (updatedItems: ChassisItem[]) => {
+    if (!activeInspection?.chassis) return;
+
+    const updatedItemsById = new Map(updatedItems.map(item => [item.id, item]));
+    handleUpdateStepData({
+      chassis: {
+        ...activeInspection.chassis,
+        items: activeInspection.chassis.items.map(item => updatedItemsById.get(item.id) || item)
+      }
+    });
+  };
+
+  const handleRemovePhoto = (photo: InspectionPhoto) => {
+    revokePhotoObjectUrl(photo.file_url);
+    revokePhotoObjectUrl(photo.thumbnail_url);
+    handleUpdateStepData({
+      photos: (activeInspection?.photos || []).filter(item => item.id !== photo.id)
+    });
+  };
+
+  const handlePhotoFileSelected = async (
+    source: PhotoSource,
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.currentTarget.files?.[0];
+    const capture = pendingPhotoCaptureRef.current;
+    event.currentTarget.value = '';
+
+    if (!file || !capture || !activeInspection || capture.inspectionId !== activeInspection.id) {
+      return;
+    }
+
+    setProcessingPhotoLabel(capture.label);
+
+    try {
+      const { fileBlob, thumbnailBlob, fileName } = await compressInspectionPhoto(file);
+      const currentPhotos = activeInspection.photos || [];
+      const existingPhoto = capture.replacingPhotoId
+        ? currentPhotos.find(photo => photo.id === capture.replacingPhotoId)
+        : currentPhotos.find(
+            photo => photo.category === capture.category && photo.sub_label === capture.label
+          );
+      const capturedAt = new Date().toISOString();
+      const newPhoto: InspectionPhoto = {
+        id: existingPhoto?.id || `photo_${Math.random().toString(36).substr(2, 9)}`,
+        category: capture.category,
+        sub_label: capture.label,
+        file_url: createPhotoObjectUrl(fileBlob),
+        thumbnail_url: createPhotoObjectUrl(thumbnailBlob),
+        file_name: fileName,
+        source,
+        captured_at: capturedAt,
+        file_size_bytes: fileBlob.size,
+        thumbnail_size_bytes: thumbnailBlob.size,
+        inspection_item_id: capture.inspectionItemId,
+        komponen_ref: capture.komponenRef,
+        uploaded_at: capturedAt
+      };
+
+      await saveInspectionPhotoAsset(activeInspection.id, newPhoto, fileBlob, thumbnailBlob);
+      if (existingPhoto) {
+        revokePhotoObjectUrl(existingPhoto.file_url);
+        revokePhotoObjectUrl(existingPhoto.thumbnail_url);
+      }
+      handleUpdateStepData({
+        photos: [...currentPhotos.filter(photo => photo.id !== newPhoto.id), newPhoto]
+      });
+      triggerToast(`Foto ${capture.label} dikompresi dan disimpan secara lokal.`);
+    } catch (error) {
+      console.error('Gagal memproses foto inspeksi:', error);
+      triggerToast('Foto gagal diproses. Pilih foto lain dan coba lagi.');
+    } finally {
+      pendingPhotoCaptureRef.current = null;
+      setProcessingPhotoLabel(null);
+    }
+  };
+
+  const renderPhotoCaptureActions = (
+    category: PhotoCategory,
+    label: string,
+    inspectionItemId?: string,
+    replacingPhotoId?: string
+  ) => {
+    const isProcessing = processingPhotoLabel === label;
+    const isDisabled = processingPhotoLabel !== null;
+
+    return (
+      <div className="mt-2">
+        <button
+          type="button"
+          onClick={() => handleRequestPhoto(category, label, 'camera', inspectionItemId, replacingPhotoId)}
+          disabled={isDisabled}
+          className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white font-bold text-[10px] py-1.5 rounded-lg flex items-center justify-center gap-1 cursor-pointer disabled:cursor-wait"
+          title="Ambil foto dengan kamera"
+        >
+          {isProcessing ? (
+            <LoaderCircle className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <Camera className="w-3.5 h-3.5" />
+          )}
+          <span>Ambil Foto</span>
+        </button>
+      </div>
+    );
   };
 
   // Submission handler
   const handleSubmitFinalInspection = () => {
     if (!activeInspection) return;
 
-    // Strict validation
-    // Minimal 6 vehicles photos
-    const vehiclePhotosCount = (activeInspection.photos || []).filter(p => p.category === 'vehicle_exterior').length;
-    if (vehiclePhotosCount < 6) {
-      setSubmitError(`Harap lampirkan minimal 6 foto standar kendaraan sebelum mengajukan laporan. (Sekarang: ${vehiclePhotosCount}/6)`);
+    const validationErrors = getSubmitValidationErrors(activeInspection);
+    if (validationErrors.length > 0) {
+      setSubmitError(validationErrors.join(' '));
       setShowConfirmModal(false);
       return;
     }
 
     // Update status to submitted
+    let submittedInspection = activeInspection;
     const updated = inspections.map(i => {
       if (i.id === activeInspection.id) {
-        return {
+        submittedInspection = {
           ...i,
           status: 'submitted' as const,
+          current_phase: 6,
+          active_phase_section: 'review',
+          phase_progress: {
+            ...createInitialPhaseProgress(),
+            ...(i.phase_progress || {}),
+            6: 'completed'
+          },
           submitted_at: new Date().toISOString(),
           updated_at: new Date().toISOString()
         };
+        return submittedInspection;
       }
       return i;
     });
 
-    handleSaveInspectionsListList(updated);
+    handleSaveInspectionList(updated, submittedInspection);
     setShowConfirmModal(false);
     setShowSuccessScreen(true);
   };
 
   // Supervisor approvals
   const handleSupervisorApprove = (id: string) => {
+    let reviewedInspection: Inspection | null = null;
     const updated = inspections.map(i => {
       if (i.id === id) {
-        return {
+        reviewedInspection = {
           ...i,
           status: 'reviewed' as const,
           updated_at: new Date().toISOString()
         };
+        return reviewedInspection;
       }
       return i;
     });
-    handleSaveInspectionsListList(updated);
+    if (reviewedInspection) {
+      handleSaveInspectionList(updated, reviewedInspection);
+    }
     triggerToast('Laporan Sesi Inspeksi ini disetujui (Approved) & dikonfirmasi!');
     setCurrentView('dashboard');
   };
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col text-slate-800 font-sans">
-      <Navbar 
-        currentUser={currentUser} 
-        isOffline={isOffline} 
-        setIsOffline={setIsOffline}
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="hidden"
+        onChange={(event) => void handlePhotoFileSelected('camera', event)}
+      />
+      <Navbar
+        currentUser={currentUser}
+        isOffline={isOffline}
         syncPendingCount={syncPendingCount}
         onSync={handleTriggerSync}
         onLogout={handleLogout}
@@ -594,48 +1344,106 @@ export default function App() {
               </div>
             </div>
 
-            {/* Steps horizontal list */}
-            <div className="mb-8 overflow-x-auto scrolling-touch pb-2">
-              <div className="flex items-center justify-between min-w-[760px] bg-slate-800 text-white rounded-xl p-3 shadow-inner">
-                {Array.from({ length: 13 }).map((_, stepIdx) => {
-                  const stepNum = stepIdx + 1;
-                  const isCompleted = activeStep > stepNum;
-                  const isActive = activeStep === stepNum;
-                  
-                  // Label mapper
-                  const stepLabels = [
-                    'Detail', 'Cat', 'Eksterior', 'Interior', 'Mekanikal', 
-                    'Rangka', 'TestDrive', 'Foto Unit', 'Doc', 'Alat', 
-                    'Rusak', 'Grading', 'Review'
-                  ];
+            {/* Six-phase workflow shell */}
+            <div className="sticky top-16 z-30 -mx-4 mb-6 border-y border-slate-700 bg-slate-900 px-4 py-3 text-white shadow-lg">
+              <div className="max-w-4xl mx-auto">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-mono font-bold uppercase text-indigo-300">
+                      Fase {activePhase} dari {INSPECTION_PHASES.length}
+                    </p>
+                    <h4 className="mt-0.5 truncate text-sm font-bold">
+                      {getPhaseConfig(activePhase).label}
+                    </h4>
+                    <p className="mt-0.5 hidden truncate text-[10px] text-slate-400 sm:block">
+                      {getPhaseConfig(activePhase).description}
+                    </p>
+                  </div>
+                  <div className="w-28 shrink-0 sm:w-40">
+                    <div className="mb-1 flex items-center justify-between text-[10px] font-mono">
+                      <span className="text-slate-400">PROGRES</span>
+                      <span className="font-bold text-indigo-200">{workflowProgressPercent}%</span>
+                    </div>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-slate-700">
+                      <div
+                        className="h-full rounded-full bg-emerald-400 transition-all"
+                        style={{ width: `${workflowProgressPercent}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
 
-                  return (
-                    <button
-                      id={`step-nav-btn-${stepNum}`}
-                      key={stepNum}
-                      onClick={() => {
-                        // Allow skip/navigate back after first generation
-                        setActiveStep(stepNum);
-                      }}
-                      className="flex items-center space-x-1 cursor-pointer hover:text-indigo-200"
-                    >
-                      <div className={`w-6 h-6 rounded-full font-mono text-xs font-bold flex items-center justify-center border ${
-                        isActive 
-                          ? 'bg-indigo-600 border-white text-white shadow-md'
-                          : isCompleted
-                            ? 'bg-emerald-500 border-emerald-300 text-white'
-                            : 'bg-slate-700 border-slate-600 text-slate-300'
-                      }`}>
-                        {isCompleted ? '✓' : stepNum}
-                      </div>
-                      <span className={`text-[10px] whitespace-nowrap ${isActive ? 'font-black text-indigo-300' : 'text-slate-300'}`}>
-                        {stepLabels[stepIdx]}
-                      </span>
-                    </button>
-                  );
-                })}
+                <div className="mt-3 overflow-x-auto pb-1 scrolling-touch">
+                  <div className="flex min-w-[720px] items-center gap-2">
+                    {INSPECTION_PHASES.map(phase => {
+                      const isActive = activePhase === phase.id;
+                      const status = phaseProgress[phase.id] || 'not_started';
+                      const PhaseIcon = phase.icon;
+
+                      return (
+                        <button
+                          id={`phase-nav-btn-${phase.id}`}
+                          key={phase.id}
+                          type="button"
+                          onClick={() => handleNavigateToPhase(phase.id)}
+                          className={`flex h-12 flex-1 items-center gap-2 rounded-lg border px-3 text-left transition-colors ${
+                            isActive
+                              ? 'border-indigo-400 bg-indigo-600 text-white'
+                              : status === 'completed'
+                                ? 'border-emerald-700 bg-emerald-950/70 text-emerald-100'
+                                : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+                          }`}
+                        >
+                          {status === 'completed' && !isActive ? (
+                            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                          ) : (
+                            <PhaseIcon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-[9px] font-mono font-bold uppercase opacity-70">
+                              Fase {phase.id}
+                            </p>
+                            <p className="truncate text-xs font-semibold">{phase.shortLabel}</p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             </div>
+
+            {/* Subsections within the selected physical phase */}
+            <div className="mb-6 overflow-x-auto pb-1 scrolling-touch">
+              <div className="flex min-w-max gap-2">
+                {getPhaseConfig(activePhase).sections.map(section => (
+                  <button
+                    id={`phase-section-btn-${section.id}`}
+                    key={section.id}
+                    type="button"
+                    onClick={() => handleNavigateToSection(section.id)}
+                    className={`rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                      activePhaseSection === section.id
+                        ? 'border-[#1A2B4A] bg-[#1A2B4A] text-white'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {section.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {activePhase === 2 && activeInspection.exterior_workflow && (
+              <ExteriorZoneOverview
+                workflow={activeInspection.exterior_workflow}
+                activeZone={activeExteriorZone}
+                activeSection={activePhaseSection}
+                chassisCountByZone={chassisCountByZone}
+                onSelectZone={handleSelectExteriorZone}
+                onModeChange={handleChangeExteriorZoneMode}
+              />
+            )}
 
             {/* Validation errors */}
             {submitError && (
@@ -648,12 +1456,12 @@ export default function App() {
             {/* Main active steps forms */}
             <div className="bg-white p-6 rounded-3xl border border-gray-150 shadow-sm min-h-[400px]">
               
-              {/* STEP 1: Detail Kendaraan */}
-              {activeStep === 1 && (
+              {/* Phase 1: Detail Kendaraan */}
+              {activePhaseSection === 'vehicle_details' && (
                 <div className="space-y-4">
                   <h4 className="text-base font-bold text-gray-800 pb-2 border-b border-gray-100 flex items-center mb-4">
                     <Smartphone className="w-5 h-5 text-indigo-600 mr-2" />
-                    <span>Langkah 1: Spesifikasi Detail Kendaraan</span>
+                    <span>Persiapan: Spesifikasi Detail Kendaraan</span>
                   </h4>
                   
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -868,46 +1676,81 @@ export default function App() {
                 </div>
               )}
 
-              {/* STEP 2: Paint Thickness */}
-              {activeStep === 2 && (
+              {/* Phase 2: Paint Thickness (filtered by active zone) */}
+              {activePhaseSection === 'paint_thickness' && (
                 <PaintThicknessSection
                   data={activeInspection.paintThickness || { rata_rata_keseluruhan: 0, components: [] }}
                   onChange={(paintData) => handleUpdateStepData({ paintThickness: paintData })}
+                  visibleIndices={PAINT_ZONE_INDICES[activeExteriorZone]}
                 />
               )}
 
-              {/* STEP 3: Exterior */}
-              {activeStep === 3 && (
-                <InspectionListSection
-                  sectionType="exterior"
-                  items={activeInspection.exterior || []}
-                  catatanGeneral={activeInspection.catatan_inspector || ''}
-                  onChangeItems={(updated) => handleUpdateStepData({ exterior: updated })}
-                  onChangeCatatanGeneral={(text) => handleUpdateStepData({ catatan_inspector: text })}
-                />
+              {/* Phase 2: Exterior */}
+              {activePhaseSection === 'exterior' && (
+                activeInspection.exterior_workflow?.zones[activeExteriorZone].mode === 'quick_scan' ? (
+                  <ExteriorQuickScanPanel
+                    activeZone={activeExteriorZone}
+                    items={activeInspection.exterior || []}
+                    processingPhotoLabel={processingPhotoLabel}
+                    onScanResult={handleExteriorQuickScanResult}
+                    onMarkAllNormal={handleMarkExteriorItemsNormal}
+                  />
+                ) : (
+                  <InspectionListSection
+                    sectionType="exterior"
+                    items={activeExteriorItems}
+                    catatanGeneral={activeInspection.catatan_inspector || ''}
+                    title={`Detail Eksterior: ${activeExteriorZone === 'front' ? 'Depan' : activeExteriorZone === 'right' ? 'Samping Kanan' : activeExteriorZone === 'rear' ? 'Belakang' : 'Samping Kiri'}`}
+                    description="Lengkapi kode kondisi, level kerusakan, catatan, dan foto inline untuk item bermasalah."
+                    processingPhotoLabel={processingPhotoLabel}
+                    getPhotoCount={getInspectionItemPhotoCount}
+                    onRequestPhoto={handleRequestInspectionItemPhoto}
+                    onChangeItems={handleChangeActiveExteriorItems}
+                    onChangeCatatanGeneral={(text) => handleUpdateStepData({ catatan_inspector: text })}
+                  />
+                )
               )}
 
-              {/* STEP 4: Interior */}
-              {activeStep === 4 && (
-                <InspectionListSection
-                  sectionType="interior"
-                  items={activeInspection.interior?.items || []}
-                  catatanGeneral={activeInspection.interior?.catatan_general || ''}
-                  onChangeItems={(updated) => handleUpdateStepData({
-                    interior: { ...activeInspection.interior!, items: updated }
-                  })}
-                  onChangeCatatanGeneral={(text) => handleUpdateStepData({
-                    interior: { ...activeInspection.interior!, catatan_general: text }
-                  })}
-                />
+              {/* Phase 4: Interior */}
+              {activePhaseSection === 'interior' && (
+                <div>
+                  <PendingExteriorDetailsPanel
+                    exteriorItems={pendingExteriorDetails.exteriorItems}
+                    paintComponents={pendingExteriorDetails.paintComponents}
+                    onCompleteItem={handleCompletePendingExteriorItem}
+                    onRequestPhoto={handleRequestPendingExteriorPhoto}
+                    onOpenPaintThickness={() => handleNavigateToSection('paint_thickness')}
+                  />
+                  <InspectionListSection
+                    sectionType="interior"
+                    items={activeInspection.interior?.items || []}
+                    catatanGeneral={activeInspection.interior?.catatan_general || ''}
+                    title="Interior Kabin"
+                    description="Periksa komponen dari dalam kendaraan setelah detail eksterior tertunda diselesaikan."
+                    processingPhotoLabel={processingPhotoLabel}
+                    getPhotoCount={getInspectionItemPhotoCount}
+                    onRequestPhoto={handleRequestInspectionItemPhoto}
+                    onChangeItems={(updated) => handleUpdateStepData({
+                      interior: { ...activeInspection.interior!, items: updated }
+                    })}
+                    onChangeCatatanGeneral={(text) => handleUpdateStepData({
+                      interior: { ...activeInspection.interior!, catatan_general: text }
+                    })}
+                  />
+                </div>
               )}
 
-              {/* STEP 5: Mechanical */}
-              {activeStep === 5 && (
+              {/* Phase 3: Mechanical */}
+              {activePhaseSection === 'mechanical' && (
                 <InspectionListSection
                   sectionType="mechanical"
                   items={activeInspection.mechanical?.items || []}
                   catatanGeneral={activeInspection.mechanical?.catatan_general || ''}
+                  title="Mekanikal dan Mesin"
+                  description="Kerjakan pemeriksaan ini saat kap mesin terbuka agar perpindahan inspector tetap efisien."
+                  processingPhotoLabel={processingPhotoLabel}
+                  getPhotoCount={getInspectionItemPhotoCount}
+                  onRequestPhoto={handleRequestInspectionItemPhoto}
                   onChangeItems={(updated) => handleUpdateStepData({
                     mechanical: { ...activeInspection.mechanical!, items: updated }
                   })}
@@ -917,27 +1760,180 @@ export default function App() {
                 />
               )}
 
-              {/* STEP 6: Chassis */}
-              {activeStep === 6 && (
+              {/* Phase 2: Chassis (zone-based) */}
+              {activePhaseSection === 'chassis' && (
                 <InspectionListSection
                   sectionType="chassis"
-                  items={activeInspection.chassis?.items || []}
+                  items={activeZoneChassisItems}
                   catatanGeneral={activeInspection.chassis?.catatan_general || ''}
-                  onChangeItems={(updated) => handleUpdateStepData({
-                    chassis: { ...activeInspection.chassis!, items: updated }
-                  })}
+                  title={`Rangka — Zona ${activeExteriorZone === 'front' ? 'Depan' : activeExteriorZone === 'left' ? 'Samping Kiri' : activeExteriorZone === 'rear' ? 'Belakang' : 'Samping Kanan'}`}
+                  description="Periksa komponen rangka pada sisi kendaraan yang sedang diinspeksi."
+                  processingPhotoLabel={processingPhotoLabel}
+                  getPhotoCount={getInspectionItemPhotoCount}
+                  onRequestPhoto={handleRequestInspectionItemPhoto}
+                  onChangeItems={handleChangeVisibleChassisItems}
                   onChangeCatatanGeneral={(text) => handleUpdateStepData({
                     chassis: { ...activeInspection.chassis!, catatan_general: text }
                   })}
                 />
               )}
 
-              {/* STEP 7: Test Drive */}
-              {activeStep === 7 && (
+              {/* Phase 4: Pengujian Kolong Interior */}
+              {activePhaseSection === 'kolong_interior' && (
+                <div className="space-y-6">
+                  <div className="border-b border-slate-100 pb-4">
+                    <h4 className="text-base font-bold text-slate-800">Pengujian Kolong Interior</h4>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Periksa tanda kebocoran atau kelembaban di bawah setiap area kabin. Lakukan saat kondisi kering untuk hasil akurat.
+                    </p>
+                  </div>
+
+                  <div className="overflow-hidden rounded-xl border border-gray-150 shadow-sm">
+                    {/* Header tabel */}
+                    <div className="grid grid-cols-3 gap-px bg-slate-200 text-[10px] font-mono font-bold uppercase text-gray-500">
+                      <div className="bg-slate-50 px-4 py-2.5">Area</div>
+                      <div className="bg-slate-50 px-4 py-2.5">Kanan</div>
+                      <div className="bg-slate-50 px-4 py-2.5">Kiri</div>
+                    </div>
+
+                    {/* Baris per area */}
+                    <div className="divide-y divide-gray-100">
+                      {KOLONG_INTERIOR_ROWS.map((row, ri) => {
+                        const kananItem = (activeInspection.kolong_interior?.items || []).find(
+                          i => i.komponen === row.kanan
+                        );
+                        const kiriItem = (activeInspection.kolong_interior?.items || []).find(
+                          i => i.komponen === row.kiri
+                        );
+
+                        const updateKolongItem = (komponen: string, fields: Partial<KolongItem>) => {
+                          const items = activeInspection.kolong_interior?.items || [];
+                          handleUpdateStepData({
+                            kolong_interior: {
+                              ...activeInspection.kolong_interior!,
+                              items: items.map(item =>
+                                item.komponen === komponen ? { ...item, ...fields } : item
+                              )
+                            }
+                          });
+                        };
+
+                        const renderCell = (item: KolongItem | undefined, komponen: string) => {
+                          if (!item) return null;
+                          const isTD = !!item.tidak_dinilai;
+                          const isNormal = item.kondisi === 'Normal';
+                          return (
+                            <div className="space-y-1.5">
+                              <select
+                                value={isTD ? 'Normal' : item.kondisi}
+                                disabled={isTD}
+                                onChange={e => updateKolongItem(komponen, { kondisi: e.target.value })}
+                                className={`w-full text-xs font-semibold border rounded-lg px-2 py-1.5 transition-all ${
+                                  isTD
+                                    ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                                    : isNormal
+                                      ? 'bg-white text-emerald-700 border-emerald-200 focus:outline-none focus:ring-1 focus:ring-emerald-400'
+                                      : 'bg-red-50 text-red-700 border-red-300 focus:outline-none focus:ring-1 focus:ring-red-400'
+                                }`}
+                              >
+                                <option value="Normal">✓ Normal</option>
+                                <optgroup label="Kebocoran">
+                                  {KODE_KONDISI_KOLONG.filter(k => ['Bocor/Basah','Lembab'].includes(k.kode)).map(k => (
+                                    <option key={k.kode} value={k.kode}>⚠ {k.kode} - {k.keterangan}</option>
+                                  ))}
+                                </optgroup>
+                                <optgroup label="Kerusakan Fisik">
+                                  {KODE_KONDISI_KOLONG.filter(k => ['S','SC','U','X','Y'].includes(k.kode)).map(k => (
+                                    <option key={k.kode} value={k.kode}>{k.kode} - {k.keterangan}</option>
+                                  ))}
+                                </optgroup>
+                              </select>
+                              {!isNormal && !isTD && (
+                                <input
+                                  type="text"
+                                  value={item.catatan || ''}
+                                  onChange={e => updateKolongItem(komponen, { catatan: e.target.value })}
+                                  placeholder="Catatan..."
+                                  className="w-full text-xs border border-gray-200 bg-white rounded-lg px-2 py-1 focus:outline-none"
+                                />
+                              )}
+                              {/* Foto dokumentasi kolong — selalu tampil */}
+                              {!isTD && (() => {
+                                const kolongPhotoCount = getInspectionItemPhotoCount(item);
+                                const kolongPhotoLabel = `${item.komponen} > ${item.kondisi}`;
+                                const isProcessing = processingPhotoLabel === kolongPhotoLabel;
+                                return (
+                                  <div className="flex gap-1.5 pt-1">
+                                    <button type="button"
+                                      onClick={() => handleRequestPhoto('damage_detail', kolongPhotoLabel, 'camera', item.id, undefined, item.komponen)}
+                                      disabled={processingPhotoLabel !== null}
+                                      className="flex-1 flex h-7 items-center justify-center gap-1 rounded-md bg-indigo-600 text-[9px] font-bold text-white hover:bg-indigo-700 disabled:opacity-60">
+                                      {isProcessing ? <LoaderCircle className="h-3 w-3 animate-spin" /> : <Camera className="h-3 w-3" />}
+                                      Kamera
+                                    </button>
+                                    {kolongPhotoCount > 0 && (
+                                      <span className="flex items-center text-[9px] font-mono text-emerald-600 ml-1">
+                                        {kolongPhotoCount}✓
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })()}
+                              <label className="flex items-center gap-1 text-[9px] text-slate-400 cursor-pointer select-none">
+                                <input
+                                  type="checkbox"
+                                  checked={isTD}
+                                  onChange={() => updateKolongItem(komponen, {
+                                    tidak_dinilai: !isTD,
+                                    ...((!isTD) ? { kondisi: 'Normal', catatan: '' } : {})
+                                  })}
+                                  className="rounded w-3 h-3 border-gray-300 text-slate-400 cursor-pointer"
+                                />
+                                Tidak dinilai
+                              </label>
+                            </div>
+                          );
+                        };
+
+                        return (
+                          <div key={ri} className="grid grid-cols-3 gap-px bg-slate-100">
+                            <div className="bg-white px-4 py-3 flex items-start pt-4">
+                              <span className="text-xs font-bold text-slate-700">{row.label}</span>
+                            </div>
+                            <div className="bg-white px-4 py-3">{renderCell(kananItem, row.kanan)}</div>
+                            <div className="bg-white px-4 py-3">{renderCell(kiriItem, row.kiri)}</div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Catatan umum */}
+                  <div className="pt-2">
+                    <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider font-mono mb-2">
+                      Catatan Pengujian Kolong
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={activeInspection.kolong_interior?.catatan_general || ''}
+                      onChange={(e) => handleUpdateStepData({
+                        kolong_interior: { ...activeInspection.kolong_interior!, catatan_general: e.target.value }
+                      })}
+                      placeholder="Catatan tambahan hasil pengujian kolong..."
+                      className="w-full text-sm font-sans border border-gray-250 bg-white text-gray-800 rounded-xl p-3.5 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Phase 5: Test Drive */}
+              {activePhaseSection === 'test_drive' && (
                 <InspectionListSection
                   sectionType="testDrive"
                   items={activeInspection.testDrive?.items || []}
                   catatanGeneral={activeInspection.testDrive?.catatan_general || ''}
+                  title="Hasil Test Drive"
+                  description="Catat rasa berkendara, bunyi, fungsi kemudi, pengereman, dan komponen bergerak."
                   onChangeItems={(updated) => handleUpdateStepData({
                     testDrive: { ...activeInspection.testDrive!, items: updated }
                   })}
@@ -947,33 +1943,30 @@ export default function App() {
                 />
               )}
 
-              {/* STEP 8: Foto Kendaraan (6 standard photo fields) */}
-              {activeStep === 8 && (
+              {/* Phase 1: Foto Kendaraan (6 standard photo fields) */}
+              {activePhaseSection === 'initial_vehicle_photos' && (
                 <div className="space-y-6">
                   <div className="border-b pb-3.5 mb-2">
-                    <h4 className="text-base font-bold text-slate-800">Langkah 8: Foto Kendaraan Standar</h4>
+                    <h4 className="text-base font-bold text-slate-800">Persiapan: Foto Kendaraan Standar</h4>
                     <p className="text-xs text-gray-400 font-mono mt-0.5">Wajib melampirkan minimal 6 foto orisinal berikut sebelum pengajuan.</p>
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-6">
-                    {['Kiri Depan', 'Kanan Depan', 'Kanan Belakang', 'Kiri Belakang', 'Interior', 'Mesin'].map((label) => {
-                      const photo = (activeInspection.photos || []).find(p => p.sub_label === label && p.category === 'vehicle_exterior');
+                    {INITIAL_VEHICLE_PHOTO_SLOTS.map((slot) => {
+                      const photo = findPhotoForSlot(activeInspection.photos || [], slot);
                       
                       return (
-                        <div key={label} className="bg-slate-50 border rounded-xl p-4 text-center flex flex-col justify-between aspect-square relative shadow-sm">
+                        <div key={slot.label} className="bg-slate-50 border rounded-xl p-4 text-center flex flex-col justify-between aspect-square relative shadow-sm">
                           {photo ? (
                             <div className="relative group w-full h-[60%] border border-gray-100 rounded-lg overflow-hidden flex items-center justify-center bg-white mb-2">
                               <img
-                                src={photo.file_url}
-                                alt={label}
+                                src={photo.thumbnail_url || photo.file_url}
+                                alt={slot.label}
                                 referrerPolicy="no-referrer"
                                 className="w-full h-full object-cover"
                               />
                               <button
-                                onClick={() => {
-                                  const filtered = (activeInspection.photos || []).filter(p => p.id !== photo.id);
-                                  handleUpdateStepData({ photos: filtered });
-                                }}
+                                onClick={() => handleRemovePhoto(photo)}
                                 className="absolute top-1 right-1 bg-red-650 text-white rounded-full p-1 border hover:bg-slate-900 shadow-lg"
                                 title="Hapus Foto"
                               >
@@ -987,17 +1980,11 @@ export default function App() {
                             </div>
                           )}
 
-                          <p className="text-xs font-bold text-gray-700">{label}</p>
-                          
-                          <button
-                            id={`snaphoto-ext-${label.replace(/\s/g, '_')}`}
-                            type="button"
-                            onClick={() => handleOpenWebcam('vehicle_exterior', label)}
-                            className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[10px] py-1.5 rounded-lg w-full flex items-center justify-center space-x-1 uppercase tracking-wider cursor-pointer mt-2"
-                          >
-                            <Camera className="w-3.5 h-3.5" />
-                            <span>Kamera</span>
-                          </button>
+                          <div>
+                            <p className="text-xs font-bold text-gray-700">{slot.label}</p>
+                            <span className="text-[9px] font-bold uppercase text-red-600">Wajib</span>
+                          </div>
+                          {renderPhotoCaptureActions(slot.category, slot.label, undefined, photo?.id)}
                         </div>
                       );
                     })}
@@ -1005,25 +1992,22 @@ export default function App() {
                 </div>
               )}
 
-              {/* STEP 9: Foto Dokumen */}
-              {activeStep === 9 && (
+              {/* Phase 1: Foto Dokumen */}
+              {activePhaseSection === 'initial_documents' && (
                 <div className="space-y-6">
                   <div className="border-b pb-3">
-                    <h4 className="text-base font-bold text-slate-700">Langkah 9: Foto Dokumen Legalitas</h4>
+                    <h4 className="text-base font-bold text-slate-700">Persiapan: Foto Dokumen Legalitas</h4>
                   </div>
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-6">
-                    {['STNK', 'BPKB'].map((label) => {
-                      const photo = (activeInspection.photos || []).find(p => p.sub_label === label && p.category === 'vehicle_document');
+                    {INITIAL_DOCUMENT_PHOTO_SLOTS.map((slot) => {
+                      const photo = findPhotoForSlot(activeInspection.photos || [], slot);
                       return (
-                        <div key={label} className="bg-slate-50 border rounded-xl p-4 text-center flex flex-col justify-between aspect-square relative shadow-sm">
+                        <div key={slot.label} className="bg-slate-50 border rounded-xl p-4 text-center flex flex-col justify-between aspect-square relative shadow-sm">
                           {photo ? (
                             <div className="relative group w-full h-[60%] border border-gray-150 rounded-lg overflow-hidden flex items-center justify-center bg-white mb-2">
-                              <img src={photo.file_url} alt={label} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                              <img src={photo.thumbnail_url || photo.file_url} alt={slot.label} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                               <button
-                                onClick={() => {
-                                  const filtered = (activeInspection.photos || []).filter(p => p.id !== photo.id);
-                                  handleUpdateStepData({ photos: filtered });
-                                }}
+                                onClick={() => handleRemovePhoto(photo)}
                                 className="absolute top-1 right-1 bg-red-650 text-white rounded-full p-1 shadow-lg"
                               >
                                 <X className="w-3.5 h-3.5" />
@@ -1035,16 +2019,13 @@ export default function App() {
                               <span className="text-[10px] text-gray-400 mt-1">Belum diunggah</span>
                             </div>
                           )}
-                          <p className="text-xs font-bold text-gray-700">{label}</p>
-                          <button
-                            id={`snaphoto-doc-${label}`}
-                            type="button"
-                            onClick={() => handleOpenWebcam('vehicle_document', label)}
-                            className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[10px] py-1.5 rounded-lg w-full flex items-center justify-center space-x-1 cursor-pointer mt-2"
-                          >
-                            <Camera className="w-3.5 h-3.5" />
-                            <span>Kamera</span>
-                          </button>
+                          <div>
+                            <p className="text-xs font-bold text-gray-700">{slot.label}</p>
+                            <span className={`text-[9px] font-bold uppercase ${slot.required ? 'text-red-600' : 'text-slate-400'}`}>
+                              {slot.required ? 'Wajib' : 'Opsional'}
+                            </span>
+                          </div>
+                          {renderPhotoCaptureActions(slot.category, slot.label, undefined, photo?.id)}
                         </div>
                       );
                     })}
@@ -1052,25 +2033,22 @@ export default function App() {
                 </div>
               )}
 
-              {/* STEP 10: Foto Kelengkapan Unit */}
-              {activeStep === 10 && (
+              {/* Phase 1: Foto Kelengkapan Unit */}
+              {activePhaseSection === 'initial_completeness' && (
                 <div className="space-y-6">
                   <div className="border-b pb-3">
-                    <h4 className="text-base font-bold text-slate-700">Langkah 10: Foto Aksesoris & Kelengkapan</h4>
+                    <h4 className="text-base font-bold text-slate-700">Persiapan: Foto Aksesoris & Kelengkapan</h4>
                   </div>
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
-                    {['Odometer', 'Head Unit Audio', 'Bagasi', 'Ban Cadangan'].map((label) => {
-                      const photo = (activeInspection.photos || []).find(p => p.sub_label === label && p.category === 'unit_completeness');
+                    {INITIAL_COMPLETENESS_PHOTO_SLOTS.map((slot) => {
+                      const photo = findPhotoForSlot(activeInspection.photos || [], slot);
                       return (
-                        <div key={label} className="bg-slate-50 border rounded-xl p-4 text-center flex flex-col justify-between aspect-square relative shadow-sm">
+                        <div key={slot.label} className="bg-slate-50 border rounded-xl p-4 text-center flex flex-col justify-between aspect-square relative shadow-sm">
                           {photo ? (
                             <div className="relative group w-full h-[60%] border border-gray-150 rounded-lg overflow-hidden flex items-center justify-center bg-white mb-2">
-                              <img src={photo.file_url} alt={label} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                              <img src={photo.thumbnail_url || photo.file_url} alt={slot.label} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                               <button
-                                onClick={() => {
-                                  const filtered = (activeInspection.photos || []).filter(p => p.id !== photo.id);
-                                  handleUpdateStepData({ photos: filtered });
-                                }}
+                                onClick={() => handleRemovePhoto(photo)}
                                 className="absolute top-1 right-1 bg-red-650 text-white rounded-full p-1 shadow-lg"
                               >
                                 <X className="w-3.5 h-3.5" />
@@ -1082,16 +2060,13 @@ export default function App() {
                               <span className="text-[10px] text-gray-400 mt-1">Kosong</span>
                             </div>
                           )}
-                          <p className="text-xs font-bold text-gray-700">{label}</p>
-                          <button
-                            id={`snaphoto-unit-${label.replace(/\s/g, '_')}`}
-                            type="button"
-                            onClick={() => handleOpenWebcam('unit_completeness', label)}
-                            className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[10px] py-1.5 rounded-lg w-full flex items-center justify-center space-x-1 pointer-events-auto cursor-pointer mt-2"
-                          >
-                            <Camera className="w-3.5 h-3.5" />
-                            <span>Ambil</span>
-                          </button>
+                          <div>
+                            <p className="text-xs font-bold text-gray-700">{slot.label}</p>
+                            <span className={`text-[9px] font-bold uppercase ${slot.required ? 'text-red-600' : 'text-slate-400'}`}>
+                              {slot.required ? 'Wajib' : 'Opsional'}
+                            </span>
+                          </div>
+                          {renderPhotoCaptureActions(slot.category, slot.label, undefined, photo?.id)}
                         </div>
                       );
                     })}
@@ -1099,12 +2074,52 @@ export default function App() {
                 </div>
               )}
 
-              {/* STEP 11: Foto Detail Kerusakan */}
-              {activeStep === 11 && (
+              {/* Phase 1: Dokumen Non-Legalitas */}
+              {activePhaseSection === 'dokumen_non_legalitas' && (
+                <InspectionListSection
+                  sectionType="mechanical"
+                  items={activeInspection.dokumen_non_legalitas?.items || []}
+                  catatanGeneral={activeInspection.dokumen_non_legalitas?.catatan_general || ''}
+                  title="Dokumen Non-Legalitas"
+                  description="Periksa ketersediaan buku manual, kunci cadangan, dan riwayat servis kendaraan."
+                  processingPhotoLabel={processingPhotoLabel}
+                  getPhotoCount={getInspectionItemPhotoCount}
+                  onRequestPhoto={handleRequestInspectionItemPhoto}
+                  onChangeItems={(updated) => handleUpdateStepData({
+                    dokumen_non_legalitas: { ...activeInspection.dokumen_non_legalitas!, items: updated }
+                  })}
+                  onChangeCatatanGeneral={(text) => handleUpdateStepData({
+                    dokumen_non_legalitas: { ...activeInspection.dokumen_non_legalitas!, catatan_general: text }
+                  })}
+                />
+              )}
+
+              {/* Phase 4: Mekanikal Kabin */}
+              {activePhaseSection === 'interior_mekanikal' && (
+                <InspectionListSection
+                  sectionType="mechanical"
+                  items={activeInspection.interior_mekanikal?.items || []}
+                  catatanGeneral={activeInspection.interior_mekanikal?.catatan_general || ''}
+                  title="Mekanikal Kabin"
+                  description="Pengujian fitur elektrikal dan mekanikal yang dioperasikan dari dalam kabin."
+                  processingPhotoLabel={processingPhotoLabel}
+                  getPhotoCount={getInspectionItemPhotoCount}
+                  onRequestPhoto={handleRequestInspectionItemPhoto}
+                  onChangeItems={(updated) => handleUpdateStepData({
+                    interior_mekanikal: { ...activeInspection.interior_mekanikal!, items: updated }
+                  })}
+                  onChangeCatatanGeneral={(text) => handleUpdateStepData({
+                    interior_mekanikal: { ...activeInspection.interior_mekanikal!, catatan_general: text }
+                  })}
+                />
+              )}
+
+              {/* Phase 6: Foto Detail Kerusakan */}
+              {activePhaseSection === 'damage_photos' && (
                 <div className="space-y-6">
                   <div className="border-b pb-3.5 mb-2 flex items-center justify-between">
                     <div>
-                      <h4 className="text-base font-bold text-slate-800">Langkah 11: Foto Detail Kerusakan</h4>
+                      <h4 className="text-base font-bold text-slate-800">Foto Detail Kerusakan</h4>
                       <p className="text-xs text-gray-400 font-mono mt-0.5">Auto-generate dari komponen non-normal yang Anda input sebelumnya.</p>
                     </div>
                   </div>
@@ -1115,7 +2130,7 @@ export default function App() {
                     // Paint thickness
                     if (activeInspection.paintThickness?.components) {
                       activeInspection.paintThickness.components.forEach(c => {
-                        if (c.kondisi === 'TidakNormal') {
+                        if (c.kondisi === 'TidakNormal' && !c.tidak_dinilai) {
                           damagedList.push({ id: c.id, name: c.nama_komponen, sectionName: 'Ketebalan Cat', cond: 'Ketebalan Cat Tidak Normal' });
                         }
                       });
@@ -1123,7 +2138,7 @@ export default function App() {
                     // Exterior
                     if (activeInspection.exterior) {
                       activeInspection.exterior.forEach(i => {
-                        if (i.kondisi !== 'Normal') {
+                        if (i.kondisi !== 'Normal' && !i.tidak_dinilai) {
                           damagedList.push({ id: i.id, name: i.komponen, sectionName: 'Eksterior', cond: i.kondisi });
                         }
                       });
@@ -1131,7 +2146,7 @@ export default function App() {
                     // Interior
                     if (activeInspection.interior?.items) {
                       activeInspection.interior.items.forEach(i => {
-                        if (i.kondisi !== 'Normal') {
+                        if (i.kondisi !== 'Normal' && !i.tidak_dinilai) {
                           damagedList.push({ id: i.id, name: i.komponen, sectionName: 'Interior', cond: i.kondisi });
                         }
                       });
@@ -1139,12 +2154,19 @@ export default function App() {
                     // Mechanical
                     if (activeInspection.mechanical?.items) {
                       activeInspection.mechanical.items.forEach(i => {
-                        if (i.kondisi !== 'Normal') {
+                        if (i.kondisi !== 'Normal' && !i.tidak_dinilai) {
                           damagedList.push({ id: i.id, name: i.komponen, sectionName: 'Mekanikal', cond: i.kondisi });
                         }
                       });
                     }
-
+                    // Chassis
+                    if (activeInspection.chassis?.items) {
+                      activeInspection.chassis.items.forEach(i => {
+                        if (i.kondisi !== 'Normal' && !i.tidak_dinilai) {
+                          damagedList.push({ id: i.id, name: i.komponen, sectionName: 'Rangka', cond: i.kondisi });
+                        }
+                      });
+                    }
                     if (damagedList.length === 0) {
                       return (
                         <div className="p-8 text-center bg-emerald-50 text-emerald-900 border border-emerald-100 rounded-xl font-semibold text-xs flex items-center justify-center space-x-2">
@@ -1171,18 +2193,12 @@ export default function App() {
                               <div className="flex items-center space-x-3">
                                 {photo && (
                                   <div className="w-12 h-12 border rounded-lg overflow-hidden flex items-center justify-center bg-white relative">
-                                    <img src={photo.file_url} alt="Damage" referrerPolicy="no-referrer" className="w-[100%] h-[100%] object-cover" />
+                                    <img src={photo.thumbnail_url || photo.file_url} alt="Damage" referrerPolicy="no-referrer" className="w-[100%] h-[100%] object-cover" />
                                   </div>
                                 )}
-                                <button
-                                  id={`snaphoto-dmg-${dmg.id}`}
-                                  type="button"
-                                  onClick={() => handleOpenWebcam('damage_detail', cameraLabel)}
-                                  className="bg-red-600 hover:bg-slate-900 text-white font-semibold text-xs px-3.5 py-2 rounded-lg py-2.5 flex items-center space-x-1 cursor-pointer transition-colors"
-                                >
-                                  <Camera className="w-4 h-4" />
-                                  <span>{photo ? 'Ulang' : 'Foto'}</span>
-                                </button>
+                                <div className="min-w-[150px]">
+                                  {renderPhotoCaptureActions('damage_detail', cameraLabel, dmg.id, photo?.id)}
+                                </div>
                               </div>
                             </div>
                           );
@@ -1193,11 +2209,11 @@ export default function App() {
                 </div>
               )}
 
-              {/* STEP 12: Grading & Harga */}
-              {activeStep === 12 && (
+              {/* Phase 6: Grading & Harga */}
+              {activePhaseSection === 'grading' && (
                 <div className="space-y-6">
                   <div className="border-b pb-3">
-                    <h4 className="text-base font-bold text-slate-700">Langkah 12: Grading Final & Estimasi Harga</h4>
+                    <h4 className="text-base font-bold text-slate-700">Grading Final & Estimasi Harga</h4>
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-slate-50 p-5 rounded-2xl border border-gray-150">
@@ -1257,6 +2273,28 @@ export default function App() {
                     </div>
                   </div>
 
+                  {/* Sub-grade breakdown per kategori */}
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    {([
+                      { label: 'Eksterior', grade: activeInspection.grade_eksterior, count: (activeInspection.exterior || []).filter(i => !i.tidak_dinilai && i.kondisi !== 'Normal').length, Icon: Car },
+                      { label: 'Interior', grade: activeInspection.grade_interior, count: (activeInspection.interior?.items || []).filter(i => !i.tidak_dinilai && i.kondisi !== 'Normal').length, Icon: Armchair },
+                      { label: 'Mekanikal', grade: activeInspection.grade_mekanikal, count: (activeInspection.mechanical?.items || []).filter(i => !i.tidak_dinilai && i.kondisi !== 'Normal').length, Icon: Wrench },
+                      { label: 'Rangka', grade: activeInspection.grade_rangka, count: (activeInspection.chassis?.items || []).filter(i => !i.tidak_dinilai && i.kondisi !== 'Normal').length, Icon: SlidersHorizontal }
+                    ]).map(({ label, grade, count, Icon }) => {
+                      const bgColor = !grade ? 'bg-slate-300' : grade === 'A' ? 'bg-emerald-600' : grade === 'B' ? 'bg-blue-600' : grade === 'C' ? 'bg-amber-500' : 'bg-red-600';
+                      return (
+                        <div key={label} className="flex flex-col items-center p-3 bg-white rounded-xl border border-gray-200 shadow-sm text-center">
+                          <Icon className="w-4 h-4 text-slate-400 mb-1" />
+                          <p className="text-[9px] font-mono font-bold uppercase text-gray-400">{label}</p>
+                          <span className={`w-10 h-10 ${bgColor} text-white flex items-center justify-center text-lg font-extrabold rounded-xl font-mono mt-1.5`}>
+                            {grade || '-'}
+                          </span>
+                          <p className="text-[9px] text-gray-400 mt-1">{count} temuan</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+
                   {/* Pricing Inputs */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-gray-150">
                     <div>
@@ -1292,13 +2330,34 @@ export default function App() {
                 </div>
               )}
 
-              {/* STEP 13: Review & Submit */}
-              {activeStep === 13 && (
+              {/* Phase 6: Review & Submit */}
+              {activePhaseSection === 'review' && (
                 <div className="space-y-6">
                   <div className="border-b pb-3.5 mb-2">
-                    <h4 className="text-base font-bold text-slate-800">Langkah 13: Konfirmasi Peninjauan Sesi</h4>
+                    <h4 className="text-base font-bold text-slate-800">Review Akhir & Submit Laporan</h4>
                     <p className="text-xs text-gray-400 font-mono mt-0.5">Harap tinjau kembali ringkasan pemeriksaan teknis sebelum dikirimkan ke supervisor.</p>
                   </div>
+
+                  {activeSubmitValidationErrors.length > 0 ? (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+                      <div className="flex items-center gap-2 text-amber-900">
+                        <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+                        <h5 className="text-xs font-bold">
+                          {activeSubmitValidationErrors.length} hal perlu dilengkapi sebelum submit
+                        </h5>
+                      </div>
+                      <ul className="mt-3 space-y-1.5 pl-5 text-xs leading-relaxed text-amber-800 list-disc">
+                        {activeSubmitValidationErrors.map(error => (
+                          <li key={error}>{error}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs font-semibold text-emerald-800">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                      Semua data wajib sudah lengkap. Laporan siap diajukan.
+                    </div>
+                  )}
 
                   <div className="bg-slate-50 p-5 rounded-2xl border border-gray-150 space-y-4">
                     <div className="grid grid-cols-2 gap-4 text-xs font-sans">
@@ -1327,6 +2386,45 @@ export default function App() {
                       </div>
                       <span className="font-mono font-black text-slate-800">{(activeInspection.photos || []).length} Foto</span>
                     </div>
+
+                    {/* Per-category grade summary */}
+                    <div className="grid grid-cols-4 gap-2">
+                      {([
+                        { label: 'Eksterior', grade: activeInspection.grade_eksterior },
+                        { label: 'Interior', grade: activeInspection.grade_interior },
+                        { label: 'Mekanikal', grade: activeInspection.grade_mekanikal },
+                        { label: 'Rangka', grade: activeInspection.grade_rangka }
+                      ]).map(({ label, grade }) => {
+                        const textColor = !grade ? 'text-slate-300' : grade === 'A' ? 'text-emerald-600' : grade === 'B' ? 'text-blue-600' : grade === 'C' ? 'text-amber-500' : 'text-red-600';
+                        return (
+                          <div key={label} className="bg-white border rounded-lg p-2.5 text-center">
+                            <p className="text-[9px] font-mono font-bold text-gray-400 uppercase">{label}</p>
+                            <p className={`text-base font-extrabold font-mono mt-1 ${textColor}`}>{grade || '-'}</p>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Missing damage photos indicator */}
+                    {(() => {
+                      const missingPhotos = getMissingDamagePhotoLabels(activeInspection);
+                      if (missingPhotos.length === 0) return null;
+                      return (
+                        <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 flex items-center justify-between text-xs">
+                          <div className="flex items-center space-x-2 text-amber-800">
+                            <AlertCircle className="w-4 h-4 text-amber-600" />
+                            <span className="font-semibold">{missingPhotos.length} item bermasalah belum ada foto kerusakan</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleNavigateToSection('damage_photos')}
+                            className="text-amber-800 font-bold hover:underline text-[10px] font-mono whitespace-nowrap ml-3"
+                          >
+                            Lengkapi →
+                          </button>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div className="flex justify-end mt-4">
@@ -1334,7 +2432,8 @@ export default function App() {
                       id="submit-session-final-btn"
                       type="button"
                       onClick={() => setShowConfirmModal(true)}
-                      className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm px-8 py-4 rounded-xl cursor-pointer shadow-md tracking-wide"
+                      disabled={activeSubmitValidationErrors.length > 0}
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm px-8 py-4 rounded-xl cursor-pointer shadow-md tracking-wide disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none"
                     >
                       Ajukan Laporan Akhir (Submit)
                     </button>
@@ -1349,9 +2448,9 @@ export default function App() {
               <button
                 id="pagination-prev"
                 onClick={handlePrevStep}
-                disabled={activeStep === 1}
+                disabled={activePhaseSection === ORDERED_PHASE_SECTIONS[0]}
                 className={`flex items-center space-x-1 text-slate-600 hover:text-slate-900 border rounded-xl py-3 px-5 transition-all text-sm font-semibold bg-white cursor-pointer ${
-                  activeStep === 1 ? 'opacity-40 cursor-not-allowed' : 'active:scale-95'
+                  activePhaseSection === ORDERED_PHASE_SECTIONS[0] ? 'opacity-40 cursor-not-allowed' : 'active:scale-95'
                 }`}
               >
                 <ChevronLeft className="w-4.5 h-4.5" />
@@ -1361,9 +2460,9 @@ export default function App() {
               <button
                 id="pagination-next"
                 onClick={handleNextStep}
-                disabled={activeStep === 13}
+                disabled={activePhaseSection === ORDERED_PHASE_SECTIONS[ORDERED_PHASE_SECTIONS.length - 1]}
                 className={`flex items-center space-x-1 text-white bg-[#1A2B4A] hover:bg-slate-950 rounded-xl py-3 px-5 transition-all text-sm font-semibold cursor-pointer ${
-                  activeStep === 13 ? 'opacity-40 cursor-not-allowed' : 'active:scale-95'
+                  activePhaseSection === ORDERED_PHASE_SECTIONS[ORDERED_PHASE_SECTIONS.length - 1] ? 'opacity-40 cursor-not-allowed' : 'active:scale-95'
                 }`}
               >
                 <span>Berikutnya</span>
@@ -1380,7 +2479,7 @@ export default function App() {
           <div className="bg-white max-w-md w-full rounded-3xl p-6 border border-gray-100 shadow-2xl space-y-4">
             <h4 className="text-base font-bold text-slate-800">Kirimkan Sesi Sekarang?</h4>
             <p className="text-xs text-gray-400 font-sans leading-relaxed">
-              Anda mengajukan hasil pemeriksaan kendaraan ini secara resmi ke supervisor. Setelah diajukan, status berubah ke 'Waiting Review' dan draf tidak dapat diubah lagi.
+              Anda mengajukan hasil pemeriksaan kendaraan ini secara resmi. Setelah diajukan, status berubah ke 'Waiting Review' dan data masuk antrean sinkronisasi untuk dikirim ke supervisor saat layanan backend tersedia.
             </p>
             <div className="flex space-x-2.5 pt-2">
               <button
@@ -1409,7 +2508,7 @@ export default function App() {
           </div>
           <h3 className="text-2xl font-black tracking-tight mb-2 text-center">Inspeksi Selesai Diajukan!</h3>
           <p className="text-xs text-slate-350 max-w-sm text-center font-sans leading-normal mb-8">
-            Laporan sesi teknis berhasil diunggah ke database awan otosure ACV. Antrean validasi Anda terdaftar untuk direview oleh Supervisor.
+            Laporan sesi teknis tersimpan aman di perangkat dan masuk antrean sinkronisasi. Setelah layanan backend tersedia, laporan akan dikirim untuk direview oleh Supervisor.
           </p>
           <div className="flex flex-col space-y-3.5 w-full max-w-[280px]">
             <button
@@ -1422,62 +2521,6 @@ export default function App() {
             >
               KEMBALI KE BERANDA
             </button>
-          </div>
-        </div>
-      )}
-
-      {/* Simulated camera active overlay modal */}
-      {activeCameraLabel !== null && (
-        <div className="fixed inset-0 z-50 bg-slate-950 flex flex-col justify-between items-center p-6 text-white text-sans">
-          <div className="w-full flex justify-between items-center bg-slate-900/60 p-4 rounded-xl border border-slate-800">
-            <div>
-              <p className="text-[10px] font-mono tracking-wider font-bold text-slate-400">Kamera Sesi otosure ACV</p>
-              <p className="text-xs font-semibold">{activeCameraLabel}</p>
-            </div>
-            <button
-              onClick={handleCloseWebcam}
-              className="p-1.5 bg-slate-800 rounded-full border border-slate-700 hover:bg-red-650"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          {/* Viewfinder frame */}
-          <div className="relative w-full max-w-md aspect-video border-2 border-dashed border-slate-600 rounded-2xl overflow-hidden bg-slate-900/90 flex items-center justify-center">
-            {webcamAvailable ? (
-              <video
-                ref={videoRef}
-                autoPlay
-                playsInline
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <div className="p-8 text-center bg-slate-950/50 rounded-xl space-y-2.5">
-                <ShieldAlert className="w-8 h-8 text-indigo-400 mx-auto" />
-                <h5 className="text-xs font-bold font-sans">Simulasi Pengambilan Gambar Aktif</h5>
-                <p className="text-[10px] text-gray-500 max-w-[240px]">
-                  Webcam dinonaktifkan / tidak terdeteksi dalam iframe AI Studio. Klik 'Capture' untuk menghasilkan foto simulasi otosure ACV yang estetis secara instan.
-                </p>
-              </div>
-            )}
-            
-            {/* Overlay grid lines */}
-            <div className="absolute inset-0 pointer-events-none border border-slate-700/20 grid grid-cols-3 grid-rows-3">
-              {Array.from({ length: 9 }).map((_, i) => (
-                <div key={i} className="border border-slate-600/10"></div>
-              ))}
-            </div>
-          </div>
-
-          {/* Shutter controls */}
-          <div className="w-full max-w-sm flex flex-col items-center space-y-4">
-            <button
-              id="capture-shutter-btn"
-              onClick={handleCaptureWebcam}
-              className="w-16 h-16 bg-white hover:bg-slate-100 rounded-full border-4 border-slate-400 shadow-inner cursor-pointer"
-              title="Ambil Foto"
-            ></button>
-            <p className="text-[10px] text-gray-500 font-mono tracking-widest uppercase">Klik untuk menangkap gambar</p>
           </div>
         </div>
       )}
